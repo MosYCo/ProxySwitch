@@ -20,168 +20,83 @@
 ## 2. 技术栈
 
 ### 2.1 桌面框架
+
 | 技术 | 版本 | 用途 |
 |------|------|------|
-| Tauri | 2.x | 桌面应用框架，窗口管理、系统托盘、IPC |
-| Rust | 1.75+ | 后端逻辑、进程管理、配置存储 |
+| Tauri | 2.x | 桌面应用框架，窗口管理、系统托盘、IPC、应用更新 |
+| Rust | 1.96.1 | 后端逻辑、进程管理、配置存储 |
 
 ### 2.2 前端
+
 | 技术 | 版本 | 用途 |
 |------|------|------|
-| React | 18.x | UI 框架 |
+| React | 19.x | UI 框架 |
 | TypeScript | 5.x | 类型安全 |
-| Vite | 5.x | 构建工具 |
-| Tailwind CSS | 3.x | 原子化 CSS |
-| shadcn/ui | latest | UI 组件库 (Radix UI + Tailwind) |
-| Lucide React | latest | 图标库 |
-| React Router | 6.x | 路由（当前单页） |
+| Vite | 6.x | 构建工具 |
+| Tailwind CSS | 4.x | 样式与主题映射 |
+| shadcn/ui | Radix Nova，CLI 4.22.1 | 官方基础组件，通过 CLI 管理源码 |
+| Lucide React | 随锁文件固定 | 图标库 |
+| React Router | 7.x | 应用入口路由，工作区在单页内切换视图 |
+
+Node.js、pnpm 和 Rust 的固定版本及运行命令见 [开发文档](DEVELOPMENT.md#固定工具链)，具体依赖版本以仓库清单和锁文件为准。
 
 ### 2.3 Rust 依赖
+
 | Crate | 用途 |
 |-------|------|
 | `tauri` | 应用框架 |
-| `tauri-plugin-shell` | Sidecar 进程管理（Caddy） |
+| `tauri-plugin-shell` | Sidecar 进程管理（Caddy）、打开发布页 |
+| `tauri-plugin-updater` | 更新检查、下载和签名校验 |
 | `serde` / `serde_json` | JSON 序列化 |
 | `tokio` | 异步运行时 |
-| `reqwest` | HTTP 客户端（Caddy Admin API） |
+| `reqwest` | Caddy Admin API 和后端健康检查 |
 | `chrono` | 时间处理 |
-| `tracing` / `tracing-appender` | 日志系统 |
+| `tracing` | 诊断日志 |
 
 ### 2.4 Sidecar
-| 组件 | 用途 |
-|------|------|
-| Caddy | 反向代理引擎，作为 sidecar 二进制打包 |
+
+当前内置 Caddy 2.11.4，应用通过 Tauri sidecar 启动和管理它。下载器核对固定归档及二进制哈希；升级方式见 [Caddy 升级](DEVELOPMENT.md#caddy-升级)。
 
 ---
 
 ## 3. UI 设计规范
 
 ### 3.1 设计主题
-**"Control Tower - Deep Space"** — 深空控制台风格
 
-设计理念：模拟航天控制中心的深色界面，使用翡翠绿作为主色调，营造终端/技术感。
+界面支持浅色、深色及跟随系统主题，以紫色作为主色，使用侧栏组织项目与运行日志。品牌主题和业务布局集中在 `src/styles/app.css`，Tailwind 变量映射在 `src/index.css`。
 
 ### 3.2 色彩系统
 
-```css
-/* 背景色 */
---background: hsl(220, 30%, 5%)      /* 极深蓝黑 #080b12 */
---card: hsl(220, 25%, 8%)            /* 深色卡片 #0e1219 */
---muted: hsl(220, 20%, 12%)          /* 暗灰 #181d27 */
+| 用途 | 主题变量 |
+|------|----------|
+| 页面与卡片 | `--background`、`--card` |
+| 正文与辅助文字 | `--foreground`、`--muted-foreground` |
+| 主操作、当前选择与焦点 | `--primary`、`--ring` |
+| 成功、警告、错误、信息 | `--success`、`--warning`、`--destructive`、`--info` |
+| 导航 | `--sidebar` 及其配套变量 |
 
-/* 前景色 */
---foreground: hsl(210, 20%, 90%)     /* 浅灰 #dde1e8 */
---card-foreground: hsl(210, 20%, 90%)
---muted-foreground: hsl(215, 15%, 50%) /* 中灰 #6b7a8d */
-
-/* 主色 - 翡翠绿 (终端感) */
---primary: hsl(160, 84%, 45%)        /* #12b886 */
---primary-foreground: hsl(220, 30%, 5%)
-
-/* 强调色 - 青色 */
---accent: hsl(190, 90%, 50%)         /* #0cb7eb */
---accent-foreground: hsl(220, 30%, 5%)
-
-/* 状态色 */
---success: hsl(160, 84%, 45%)        /* 翡翠绿 */
---warning: hsl(38, 90%, 55%)         /* 琥珀色 #e8a317 */
---destructive: hsl(0, 75%, 55%)      /* 红色 #d94040 */
---info: hsl(190, 90%, 50%)           /* 青色 */
-
-/* 边框 */
---border: hsl(220, 20%, 15%)         /* #1e2530 */
---input: hsl(220, 20%, 12%)          /* #181d27 */
---ring: hsl(160, 84%, 45%)           /* 焦点环 */
-```
+深浅主题分别定义颜色；具体值以 `src/styles/app.css` 为准。状态颜色通过业务组件的 `className` 使用，不扩展官方基础组件的变体。
 
 ### 3.3 字体
 
-| 用途 | 字体族 | 备选 |
-|------|--------|------|
-| 正文 | Inter | system-ui, sans-serif |
-| 标题 | Space Grotesk | sans-serif |
-| 代码/数据 | JetBrains Mono | Fira Code, monospace |
+| 用途 | 字体族 |
+|------|--------|
+| 正文与标题 | Geist Variable，回退 sans-serif |
+| 代码与数据 | Cascadia Code、SFMono-Regular、Consolas、monospace |
 
 ### 3.4 间距与尺寸
 
-| 元素 | 尺寸 |
-|------|------|
-| Header 高度 | 48px (h-12) |
-| 卡片圆角 | 6px (0.375rem) |
-| 卡片间距 | 12px (gap-3) |
-| 容器内边距 | 16px (px-4 py-4) |
-| 按钮高度 sm | 28px (h-7) |
-| 按钮高度 default | 32px (h-8) |
-| 图标尺寸 sm | 12-14px |
-| 图标尺寸 default | 14-16px |
+主窗口默认 1200 × 800，最小 900 × 600，可调整大小。工作区使用响应式网格，窄窗口中的表单和详情可以滚动；弹窗保存按钮保持可访问。尺寸与圆角使用官方组件属性及业务布局类，不将历史设计稿的固定尺寸作为组件约束。
 
-### 3.5 UI 特征效果
+### 3.5 状态展示
 
-**网格线背景** (`.bg-grid`)
-```css
-background-image:
-  linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
-  linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
-background-size: 40px 40px;
-```
-
-**几何卡片** (`.card-geo`)
-- 相对定位 + overflow hidden
-- 左上角 8px 绿色装饰线 (`::before`)
-
-**状态指示灯** (`.status-dot`)
-- 2px 圆点 + `animate-ping` 呼吸动画
-- healthy: 翡翠绿, unhealthy: 红色
-
-**绿色辉光** (`.glow-green`)
-```css
-box-shadow: 0 0 20px rgba(16, 185, 129, 0.15);
-```
-
-**终端输入框** (`.input-terminal`)
-- 深色背景 + 等宽字体
-- 焦点时绿色边框 + 绿色环
+当前环境以主色边框、侧边标记和实心标签突出显示。项目启用且引擎运行时显示「正在使用 · 当前转发」；项目停用或引擎停止时显示「已选择 · 待生效」。其他环境显示「未使用」，健康检查状态独立展示。
 
 ### 3.6 组件规范
 
-#### Card
-- 背景: `bg-card` (hsl(220, 25%, 8%))
-- 边框: `border-border/50` (半透明)
-- Hover: 边框变亮 `hover:border-border/80`
-- 激活态: `border-primary/50` + `glow-green`
+基础组件使用官方 shadcn/ui Radix Nova 源码。页面通过 Button、Card、Field、Sidebar、Tabs、ToggleGroup、Collapsible、InputGroup 等组件组合业务交互。通知使用 Sonner 并跟随应用主题；表单在调用层禁用自动填充。
 
-#### Badge 变体
-| 变体 | 用途 | 样式 |
-|------|------|------|
-| success | 健康状态 | 绿色背景 |
-| destructive | 错误/异常 | 红色背景 |
-| info | 信息/当前 | 青色背景 |
-| warning | 警告/HTTPS | 琥珀色背景 |
-| ghost | 次要信息 | 透明背景 |
-| outline | 标签/分类 | 边框样式 |
-
-#### Button 变体
-| 变体 | 用途 |
-|------|------|
-| default | 主操作（创建/保存） |
-| outline | 次要操作（切换/重启） |
-| ghost | 图标按钮/工具栏 |
-| destructive | 危险操作（删除） |
-
-#### Dialog
-- 最大宽度: 425px
-- 背景: `bg-card`
-- 表单: Label + Input + 帮助文本
-- Footer: 取消 + 确认, 危险操作左对齐
-
-#### Select
-- 下拉背景: `bg-card`
-- 焦点项: `focus:bg-primary/10 focus:text-primary`
-
-#### Toast
-- 位置: 右下角
-- 变体: success / destructive
-- 自动消失
+组件新增、升级和来源校验见 [界面组件维护](UI.md)。
 
 ---
 
@@ -189,72 +104,24 @@ box-shadow: 0 0 20px rgba(16, 185, 129, 0.15);
 
 ### 4.1 Dashboard（唯一页面）
 
-```
-┌─────────────────────────────────────────────────────────┐
-│ Header                                                   │
-│ [Logo] 代理管理器        [WS状态] [Caddy状态] [启停] [刷新] │
-├─────────────────────────────────────────────────────────┤
-│ StatsBar                                                 │
-│ [项目数: 3] [环境数: 8] [健康: 6/8] [端口: :20000]       │
-├─────────────────────────────────────────────────────────┤
-│ ProjectToolbar                                           │
-│ [项目选择器 ▼] [+]              [编辑项目] [重启代理]      │
-│ 项目描述 :20000                            [+ 添加环境]   │
-├─────────────────────────────────────────────────────────┤
-│ EnvironmentCard Grid (2-3 列)                            │
-│ ┌──────────┐ ┌──────────┐ ┌──────────┐                 │
-│ │ UAT      │ │ 测试3    │ │ 生产     │                 │
-│ │ ● 当前   │ │          │ │          │                 │
-│ │ HTTPS:// │ │ HTTP://  │ │ HTTPS:// │                 │
-│ │ 健康 45ms│ │ 异常     │ │ 健康 12ms│                 │
-│ │ [编辑][删]│ │ [切换]  │ │ [切换]   │                 │
-│ └──────────┘ └──────────┘ └──────────┘                 │
-├─────────────────────────────────────────────────────────┤
-│ LogViewer                                                │
-│ [Terminal icon] 系统日志 [100]    [级别▼] [分类▼] [清空] │
-│ ┌─────────────────────────────────────────────────────┐ │
-│ │ 14:32:01 INFO 代理 后端健康: 项目A/UAT (延迟: 45ms)  │ │
-│ │ 14:32:05 WARN 健康 后端异常: 项目A/测试3 - timeout   │ │
-│ │ 14:32:10 INFO 系统 环境已切换: 项目A → UAT           │ │
-│ └─────────────────────────────────────────────────────┘ │
-└─────────────────────────────────────────────────────────┘
-```
+| 视图 | 内容与操作 |
+|------|------------|
+| 项目总览 | 项目、环境、健康检查与端口统计；项目状态卡片；新建项目 |
+| 项目配置 | 当前项目的启停、完整代理入口、编辑与重载；环境搜索、筛选、切换及编辑 |
+| 运行日志 | 请求记录、软件事件、Caddy 运行日志；按项目、关键词、异常或级别筛选 |
 
-### 4.2 组件层级
+侧栏提供视图导航、项目入口、Caddy 启停与重启、设置、应用更新和主题切换。桌面端可收起为图标栏，支持 `Ctrl+B`（macOS 为 `⌘B`）并记住布局；窄视口使用侧栏抽屉。
 
-```
-Dashboard
-├── Header
-│   ├── Logo (ArrowLeftRight icon + "代理管理器" + "CADDY 控制中心")
-│   ├── ConnectionBadge (WebSocket 连接状态)
-│   ├── CaddyStatus (运行状态指示灯 + 启动/停止/重启)
-│   └── RefreshButton
-├── StatsBar
-│   ├── StatCard (项目数, Box icon, primary)
-│   ├── StatCard (环境数, Layers icon, cyan)
-│   ├── StatCard (健康数, Activity icon, emerald)
-│   └── StatCard (端口, Wifi icon, amber)
-├── ProjectToolbar
-│   ├── ProjectSelector (Select + Add button)
-│   ├── EditProjectButton
-│   └── RestartProxyButton
-├── EnvironmentCard[] (grid)
-│   ├── StatusIndicator (active: green ping, inactive: gray/red dot)
-│   ├── Name + Description
-│   ├── HealthBadge + ActiveBadge
-│   ├── ProtocolBadge + Address + Latency
-│   └── SwitchButton + EditButton + DeleteButton
-├── EmptyState (无项目时)
-├── LogViewer
-│   ├── LevelFilter (Select)
-│   ├── CategoryFilter (Select)
-│   ├── RefreshButton + ClearButton
-│   └── LogList (terminal style, auto-scroll)
-├── ProjectDialog (创建/编辑/删除项目)
-└── EnvironmentDialog (创建/编辑/删除环境)
-```
+### 4.2 组件职责
 
----
+| 组件 | 职责 |
+|------|------|
+| `Sidebar` / `WorkspaceHeader` | 工作区导航、引擎操作、事件订阅状态、刷新 |
+| `StatsBar` / `ProjectOverview` | 汇总统计与项目状态卡片 |
+| `ProjectToolbar` / `EnvironmentCard` | 项目启停、代理入口、环境配置与使用状态 |
+| `LogViewer` / `RequestLog` | 请求与事件筛选、耗时、原始日志详情 |
+| `ProjectDialog` / `EnvironmentDialog` | 创建、编辑、删除项目或环境 |
+| `SettingsDialog` / `UpdateDialog` | 应用设置、数据管理与应用更新 |
 
 ### 4.3 统一设置
 
@@ -272,248 +139,96 @@ Windows 登录自启仅在用户保存该选项后修改当前用户的启动项
 
 ### 5.1 数据模型
 
-```rust
-// 根配置
-struct Config {
-    caddy_admin: String,      // 默认 "localhost:2019"
-    projects: HashMap<String, Project>,
-}
+| 模型 | 主要内容 |
+|------|----------|
+| `Config` | 应用设置、Caddy 管理地址、项目集合 |
+| `Project` | 名称、图标、监听端口、启停状态、匹配与转发前缀、代理与健康检查覆盖、环境集合、当前选择 |
+| `Environment` | 后端地址、图标、描述、HTTPS 证书校验选项、代理与健康检查覆盖 |
+| `HealthStatus` | 健康状态、检查时间、延迟、错误原因 |
+| `LogEntry` | 单调递增 ID、时间、级别、分类、摘要、原始数据 |
+| `CaddyStatus` | 托管进程运行状态、管理接口可达性、PID、运行时长、错误原因 |
 
-// 项目
-struct Project {
-    name: String,              // 唯一标识
-    listen: String,            // 监听端口, 格式 ":port"
-    enabled: bool,             // 是否启用，旧配置默认 true；停用后不生成路由或执行健康检查
-    desc: String,              // 描述
-    environments: HashMap<String, Environment>,
-    current: String,           // 当前活跃环境名
-}
-
-// 环境
-struct Environment {
-    addr: String,              // 后端地址, "http(s)://host:port"
-    desc: String,              // 描述
-}
-
-// 健康状态
-struct HealthStatus {
-    healthy: bool,
-    last_check: DateTime<Utc>,
-    error: Option<String>,
-    latency_ms: i64,
-}
-
-// 日志条目
-struct LogEntry {
-    timestamp: DateTime<Utc>,
-    level: LogLevel,           // DEBUG | INFO | WARN | ERROR
-    category: String,          // system | proxy | health | caddy
-    message: String,
-}
-```
+完整字段以 `src-tauri/src/model.rs`、`src-tauri/src/preferences.rs` 和 `src/api/types.ts` 为准。
 
 ### 5.2 配置存储 (Store)
 
-**职责**: JSON 文件持久化, 线程安全读写
+配置保存在系统应用数据目录的 JSON 文件中。项目和环境按名称排序输出，临时文件写入并同步后通过 rename 替换配置；保存成功后更新内存。旧共享端口配置迁移时保留路径前缀和原有转发方式。
 
-| 方法 | 说明 |
-|------|------|
-| `new(path)` | 加载或创建配置文件 |
-| `get_config()` | 获取完整配置（克隆） |
-| `get_project(name)` | 获取单个项目 |
-| `set_project(project)` | 创建/更新项目, 自动保存 |
-| `delete_project(name)` | 删除项目 |
-| `get_environment(project, env)` | 获取单个环境 |
-| `set_environment(project, env, data)` | 创建/更新环境, 首个环境自动设为 current |
-| `delete_environment(project, env)` | 删除环境, 不允许删除 current |
-| `set_current_environment(project, env)` | 切换当前环境 |
-| `build_with_current(project, env)` | 构建预览配置（不保存） |
+配置修改通过统一操作锁串行处理。引擎在线时先读取实际运行快照、提交完整 Caddy 配置，再保存本地文件；提交或写盘失败时尝试恢复运行快照，回滚失败会明确提示。引擎离线时可保存配置，下次启动生效。
 
-**存储规则**:
-- 原子写入: 写入临时文件 → rename 替换
-- 读写锁: `tokio::sync::RwLock`
-- 配置路径: `~/.config/com.caddy-proxy-tools.desktop/config.json` (Tauri app config dir，保留旧应用标识以兼容升级)
+默认在修改前备份，保留最近 10 份，可调整到 1–100 份。导入只迁移项目，保留本机应用设置；恢复备份可选择是否恢复应用设置。
 
 ### 5.3 Caddy 管理
 
 #### 5.3.1 进程管理 (Manager)
 
-| 方法 | 说明 |
-|------|------|
-| `start()` | 启动 Caddy sidecar 进程 |
-| `stop()` | 优雅停止 (caddy stop), 失败则 kill |
-| `restart()` | stop → 等待 500ms → start |
-| `is_running()` | 进程是否运行中 |
-| `pid()` | 进程 PID |
-| `uptime()` | 运行时长 |
+应用只启动打包的 Caddy sidecar，不回退到系统 PATH。启动时使用当前配置，并等待管理接口就绪；失败时停止本次子进程。停止通过托管子进程句柄发出终止请求并等待退出确认，未确认退出时报告失败并保留状态。重启按停止、确认退出、重新启动的顺序执行。
 
-**Sidecar 查找顺序**:
-1. Tauri sidecar (`src-tauri/binaries/caddy-{target}`)
-2. 系统 PATH 中的 `caddy`
+启动、重启和自动恢复不会接管管理地址上已有的外部 Caddy。自动恢复仅处理意外退出的托管进程，使用退避重试并遵循重试次数上限。
 
 #### 5.3.2 Admin API 客户端 (Client)
 
-| 方法 | 说明 |
-|------|------|
-| `load_config(config)` | POST /load 加载完整配置 |
-| `get_config()` | GET /config/ 获取当前配置 |
-| `health_check()` | 检查 Admin API 是否可达 |
+客户端通过 HTTP `GET /config/` 读取配置、`POST /load` 加载完整配置，单次请求超时 10 秒。管理接口请求不走系统代理或自动重定向。
 
-**超时**: 10 秒
+**外部实例的配置边界**：管理地址上存在可达的外部 Caddy 时，应用仍可通过 Admin API 保存、切换和重载代理配置。这些操作会用 Moss ProxySwitch 生成的完整配置替换该实例的运行配置，不会合并外部自定义路由。停止、退出和安装应用更新只停止本应用托管的子进程；外部实例的 stdout / stderr 不会被采集为请求记录或引擎日志。
 
 #### 5.3.3 配置生成 (Generator)
 
-**输入**: `Config` 结构体
-**输出**: Caddy JSON 配置
-
-**生成规则**:
-1. 按 `listen` 端口分组已启用且有当前环境的项目，停用或空项目不打开端口。独占端口上的最后一个项目停用后释放端口；共用端口上的其他项目继续运行。
-2. 每个端口生成一个 server；共用端口前，所有项目必须显式启用 `path_prefix`
-3. 每个项目生成一个 route:
-   - match: 仅在 `path_prefix=true` 时匹配 `/{project_name}` 和 `/{project_name}/*`，不限制 Host
-   - `strip_prefix=true` 时先移除项目路径前缀；旧配置迁移保留原转发方式
-   - 后端 URL 的路径作为基础路径加在请求路径前，保留请求查询参数
-   - handler: `reverse_proxy`
-   - upstream: `{addr}`
-   - headers: 设置 `X-Forwarded-Prefix` 和 `Host`
-4. HTTPS 后端自动添加 TLS transport 配置
-5. 路径模式由项目配置决定，项目数量变化不会改变已有路由
-6. 按 listen 和 project name 排序，保证配置稳定
-
-**示例输出**:
-```json
-{
-  "admin": { "listen": "localhost:2019" },
-  "apps": {
-    "http": {
-      "servers": {
-        "proxy_0": {
-          "listen": [":20000"],
-          "routes": [
-            {
-              "match": [{ "path": ["/公有云", "/公有云/*"] }],
-              "handle": [{
-                "handler": "reverse_proxy",
-                "upstreams": [{ "dial": "test3-kf.7moor.com:443" }],
-                "headers": {
-                  "request": {
-                    "set": {
-                      "X-Forwarded-Prefix": ["/公有云"],
-                      "Host": ["test3-kf.7moor.com"]
-                    }
-                  }
-                },
-                "transport": { "protocol": "http", "tls": {} }
-              }],
-              "terminal": true
-            }
-          ]
-        }
-      }
-    }
-  }
-}
-```
+1. 按监听端口分组已启用且当前环境存在的项目；停用或空项目不打开端口。
+2. 同端口的所有有效项目都必须配置路径前缀，可以使用项目名称或自定义匹配前缀；重复匹配路径会被拒绝，嵌套路径优先匹配更具体的路由。
+3. 根据配置移除匹配前缀、添加转发前缀，再拼接后端 URL 的基础路径；保留请求查询参数。
+4. 代理参数按全局、项目、环境逐层继承，Header 名称不区分大小写；支持覆盖或删除 Header、自定义 Host 和超时。
+5. HTTPS 后端遵循环境的证书校验选项。本地入口关闭自动 HTTPS，使用 HTTP/1.1。
+6. 重写路径前记录原始 URI，以及请求发生时的项目、环境和后端；配置文本编码后写入，避免名称中的花括号被解释为 Caddy 占位符。
+7. 端口和路由按确定顺序生成，项目数量变化不会改变其他项目的路径模式。
 
 ### 5.4 健康检查 (Health Checker)
 
-**职责**: 按配置范围定时 HTTP 检查启用项目的后端环境
+默认每 30 秒检查启用项目的全部环境，可调整检查范围、间隔、路径、超时和预期状态码。配置变化唤醒检查器，同一时间最多执行 8 个后端检查，排队和检查完成后都会核对目标是否仍有效。
 
-| 方法 | 说明 |
-|------|------|
-| `start()` | 启动定时检查 (tokio::spawn) |
-| `stop()` | 停止检查 |
-| `get_status()` | 获取所有环境健康状态 |
-| `get_project_status(name)` | 获取项目健康状态 |
-| `get_env_status(project, env)` | 获取环境健康状态 |
-| `force_check()` | 强制立即检查所有 |
-| `force_check_project(name)` | 强制检查单个项目 |
+检查路径接在后端基础地址后，默认 `/health`。允许回退时，网络失败或返回 404 / 405 会尝试后端根路径；显式接受的状态码不触发回退。不跟随重定向，默认接受 200–399，指定预期状态码时只接受列出的值。检查时限包含回退尝试，HTTPS 遵循环境证书校验设置，请求使用继承后的 Host 与 Header。
 
-**检查逻辑**:
-1. 请求 `{base_url}{health.path}`，路径按全局、项目、环境继承，默认 `/health`
-2. 允许回退时，网络失败或返回 404/405 时尝试 `{base_url}/`；显式接受的状态码不触发回退
-3. 未指定预期状态码时接受 200–399；指定后只接受列出的状态码，不跟随重定向
-4. 记录包括回退请求在内的总延迟 (ms)，HTTPS 遵循环境的证书校验设置
-5. 每轮完成发送 `health-updated` 更新检查时间和延迟，健康状态变化时另发 `health-changed`
-
-**默认间隔**: 30 秒，可在设置中调整；修改配置后唤醒检查器，避免重复并发检查
+每轮完成推送检查时间和延迟；首次诊断、健康状态或错误原因变化时才记录事件。项目停用、环境禁用检查或全局总开关关闭时暂停相关检查。
 
 ### 5.5 日志系统 (Logger)
 
-**职责**: 文件日志 + 内存日志 + 事件广播
+运行日志默认展示「请求记录」，并可切换「软件事件」「Caddy 运行日志」。请求记录展示项目、环境、后端、方法、原始 URI、响应码、耗时和来源，支持项目与异常筛选。历史记录按请求发生时的快照展示，不根据当前配置猜测归属。
 
-| 方法 | 说明 |
-|------|------|
-| `log(level, category, message)` | 写入日志 |
-| `get_recent(limit)` | 获取最近 N 条 |
-| `get_by_level(level)` | 按级别筛选 |
-| `get_by_category(category)` | 按分类筛选 |
-| `clear(source?)` | 按来源清空会话缓存并返回清空游标，保留磁盘日志 |
+软件事件与 Caddy 两个来源默认各保留最近 500 条，可调整到 100–10000 条；Caddy 来源包含访问请求和引擎日志。单调递增 ID 用于实时推送和快照合并去重，清空游标阻止旧快照带回记录。默认收起成功的管理接口轮询及调试记录，保留警告、错误与失败请求；连续相同事件可合并计数，访问请求逐条展示。
 
-**分类**: `system` | `proxy` | `health` | `caddy`
-
-**持久化**: 写入 `logs/` 目录下的日志文件
-
-日志页的状态概览持续展示引擎、代理项目和后端连接情况；默认展示「请求记录」，并可切换「软件事件」「Caddy 运行日志」。请求记录展示项目、环境、后端、方法、原始 URI、响应码、耗时和来源，支持项目与异常筛选。Caddy 路由通过 `log_append` 写入请求发生时的项目、环境及后端快照，在重写路径之前记录原始 URI；配置文本经 URL 编码避免被 Caddy 当作请求占位符展开。历史记录按快照展示，不根据当前项目配置猜测归属。
-
-软件事件、Caddy 两个来源默认各保留最近 500 条，可在设置中调整到 100–10000 条；Caddy 来源包含访问请求和引擎日志。日志有单调递增 ID，实时推送与快照合并时按 ID 去重，清空游标阻止旧快照重新带回记录。默认收起成功的管理接口轮询及调试记录，保留所有警告、错误与失败请求；连续相同事件可合并计数，访问请求逐条展示。Caddy JSON 原始结构经过查询参数脱敏后保留在详情和磁盘文件中，调整脱敏规则会使既有 Caddy 会话缓存失效。
-
-导航分为「项目总览」「项目配置」和「运行日志」：总览列出所有项目的状态卡片；项目入口只展示该项目的启停和环境配置；项目中的「查看请求」进入全局日志并预设项目筛选，不嵌入日志面板。
+Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；调整脱敏规则会使既有 Caddy 会话缓存失效，不重写既有磁盘文件。清空面板只清理会话缓存。磁盘保留天数默认 0，设置正数后清理到期的按日文件。
 
 ### 5.6 输入验证 (Validation)
 
 | 字段 | 规则 |
 |------|------|
-| 项目名 | 不能为空, 不能含 `/ ? #` 和空白字符 |
-| 环境名 | 同项目名 |
-| 监听端口 | 格式 `:port`, 端口 1-65535 |
-| 后端地址 | `http(s)://host:port` 或 `host:port`, 端口 1-65535 |
-| 当前环境 | 必须存在于项目的 environments 中 |
-| 删除环境 | 不能删除当前活跃环境 |
+| 项目名、环境名 | 不能为空，不能含 `/ ? #` 和空白字符；项目名唯一，环境名在项目内唯一 |
+| 监听端口 | `:port`，端口 1–65535 |
+| 后端地址 | `http(s)://host[:port][/path]` 或 `host:port`，支持带方括号的 IPv6；不能包含认证信息、查询参数或片段 |
+| 路径前缀 | 以 `/` 开头，不含空白、相对路径、查询参数、片段、通配符或花括号；匹配前缀不能为 `/` 或以 `/` 结尾 |
+| 当前环境 | 非空时必须存在于项目的环境集合中；不能直接删除当前环境 |
+| Header | 名称须符合 HTTP 字段格式，同层名称不能忽略大小写后重复；值不允许换行或空字符；Host 使用专用字段 |
+
+地址校验只检查格式，不要求后端当前可访问或域名已能解析。连通性由健康检查展示。
 
 ### 5.7 Tauri Commands (IPC 接口)
 
-替代 HTTP REST API, 前端通过 `invoke()` 调用。
-
-| Command | 参数 | 返回 | 说明 |
-|---------|------|------|------|
-| `list_projects` | - | `Vec<Project>` | 列出所有项目 |
-| `get_project` | `name` | `Project` | 获取项目 |
-| `create_project` | `project` | `Project` | 创建项目 |
-| `update_project` | `name, project` | `Project` | 更新项目 |
-| `delete_project` | `name` | `()` | 删除项目 |
-| `list_environments` | `project_name` | `Vec<(String, Environment)>` | 列出环境 |
-| `create_environment` | `project, name, env` | `()` | 创建环境 |
-| `update_environment` | `project, name, env` | `()` | 更新环境 |
-| `delete_environment` | `project, name` | `()` | 删除环境 |
-| `switch_environment` | `project, env` | `()` | 切换环境 |
-| `restart_proxy` | - | `()` | 重启代理 |
-| `get_proxy_status` | - | `Vec<ProxyStatus>` | 代理状态 |
-| `get_health_status` | - | `HashMap` | 健康状态 |
-| `force_health_check` | - | `()` | 强制检查 |
-| `get_logs` | `limit?` | `Vec<LogEntry>` | 获取日志 |
-| `get_logs_by_level` | `level` | `Vec<LogEntry>` | 按级别筛选 |
-| `get_logs_by_category` | `category` | `Vec<LogEntry>` | 按分类筛选 |
-| `clear_logs` | `source?: runtime / caddy` | `LogClearResult` | 清空指定来源的会话缓存 |
-| `get_caddy_status` | - | `CaddyStatus` | Caddy 状态 |
-| `start_caddy` | - | `()` | 启动 Caddy |
-| `stop_caddy` | - | `()` | 停止 Caddy |
-| `restart_caddy` | - | `()` | 重启 Caddy |
+前端通过 `invoke()` 访问项目与环境、代理、健康检查、日志、设置、数据与备份及应用更新。环境读取包含项目名和环境名两个参数。具体封装见 `src/api/client.ts` 和 `src/api/updater.ts`，命令在 `src-tauri/src/main.rs` 注册。
 
 ### 5.8 Tauri Events (事件推送)
 
-替代 WebSocket, 后端通过 `app.emit()` 推送事件。
+后端通过 Tauri `emit()` 推送事件，前端通过 `useAppEvents` 和日志订阅接收，不建立 WebSocket 连接。订阅失败会清理已注册监听器并重试。
 
-| 事件名 | 数据 | 触发时机 |
-|--------|------|---------|
-| `environment-switched` | `{ project, environment }` | 环境切换成功 |
-| `proxy-restarted` | `{}` | 代理重启成功 |
-| `config-changed` | `()` | 项目或环境配置变化 |
-| `health-updated` | `HashMap` | 健康检查完成 |
-| `health-changed` | `{ project, environment, status }` | 健康状态变化 |
-| `log-created` | `LogEntry` | 新日志产生 |
-| `logs-cleared` | `{ source, through_id }` | 日志缓存清空 |
-| `caddy-status-changed` | `()` | Caddy 启停或进程退出 |
+| 事件名 | 触发时机 |
+|--------|----------|
+| `environment-switched` | 环境切换成功 |
+| `proxy-restarted` | 代理配置重载成功 |
+| `config-changed` | 项目、环境或应用配置变化 |
+| `health-updated` | 健康检查完成 |
+| `health-changed` | 健康状态或错误原因变化 |
+| `log-created` | 新日志产生 |
+| `logs-cleared` | 按来源清空会话缓存，附带清空游标 |
+| `caddy-status-changed` | Caddy 启停或托管进程退出 |
 
 ---
 
@@ -521,30 +236,12 @@ struct LogEntry {
 
 ### 6.1 托盘菜单
 
-```
-┌──────────────────────────┐
-│ Moss ProxySwitch         │
-├──────────────────────────┤
-│ ▶ 显示主窗口             │
-├──────────────────────────┤
-│ Caddy: ● 运行中          │
-│   ├ 启动                 │
-│   ├ 停止                 │
-│   └ 重启                 │
-├──────────────────────────┤
-│ 项目: 公有云              │
-│   ├ UAT (当前)           │
-│   ├ 测试3                │
-│   └ 生产                 │
-├──────────────────────────┤
-│ 退出                     │
-└──────────────────────────┘
-```
+托盘菜单包含「显示主窗口」和「退出」。引擎启停和项目环境切换在应用主窗口中操作。
 
 ### 6.2 窗口行为
 - 关闭窗口 → 默认隐藏到托盘，可在设置中改为退出
-- 双击托盘图标 → 显示窗口
-- 退出菜单 → 优雅关闭 Caddy + 退出
+- 左键单击或双击托盘图标 → 显示窗口
+- 退出菜单 → 尝试停止托管 Caddy 并退出；停止失败会记录日志
 
 ---
 
@@ -552,29 +249,26 @@ struct LogEntry {
 
 ### 7.1 Sidecar 二进制
 
-Caddy 发布的是压缩包（Linux/macOS 为 `.tar.gz`，Windows 为 `.zip`），需要解压后重命名。
+统一下载命令为 `pnpm download-caddy`，PowerShell 和 Shell 入口均调用同一份 Node.js 实现。下载脚本固定版本并核对官方 SHA-512、归档 SHA-256 和二进制 SHA-256，已验证缓存可离线复用。
 
-下载地址格式：`https://github.com/caddyserver/caddy/releases/download/v{VERSION}/caddy_{VERSION}_{os}_{arch}.{ext}`
+| 平台 | Sidecar 文件名 |
+|------|----------------|
+| Linux x64 | `caddy-x86_64-unknown-linux-gnu` |
+| Windows x64 | `caddy-x86_64-pc-windows-msvc.exe` |
+| macOS Intel | `caddy-x86_64-apple-darwin` |
+| macOS Apple Silicon | `caddy-aarch64-apple-darwin` |
 
-| 平台 | 压缩包名 | 解压后重命名 |
-|------|---------|-------------|
-| Linux x86_64 | `caddy_{VER}_linux_amd64.tar.gz` | `caddy-x86_64-unknown-linux-gnu` |
-| Windows x86_64 | `caddy_{VER}_windows_amd64.zip` | `caddy-x86_64-pc-windows-msvc.exe` |
-| macOS x86_64 | `caddy_{VER}_mac_amd64.tar.gz` | `caddy-x86_64-apple-darwin` |
-| macOS ARM64 | `caddy_{VER}_mac_arm64.tar.gz` | `caddy-aarch64-apple-darwin` |
+### 7.2 安装与更新
 
-下载脚本：
-- Linux/macOS: `scripts/download-caddy.sh`
-- Windows (PowerShell): `scripts/download-caddy.ps1`
+| 平台 | 安装包 | 应用内更新 |
+|------|--------|------------|
+| Windows x64 | EXE、MSI | 支持 |
+| Linux x64 | AppImage、DEB、RPM | AppImage 支持；DEB / RPM 从发布页手动安装 |
+| macOS Apple Silicon / Intel | DMG | 支持 |
 
-### 7.2 安装包体积估算
+应用自动检查正式版本，支持查看更新说明、下载进度、后台下载、失败重试与安装确认。下载通过签名校验后才可安装；安装前备份配置并停止托管代理，安装失败时尝试恢复代理。开发模式不检查或安装更新，详见 [应用更新](UPDATING.md)。
 
-| 组件 | 大小 |
-|------|------|
-| Tauri 框架 + Rust 后端 | ~5 MB |
-| React 前端 (gzipped) | ~2 MB |
-| Caddy 二进制 | ~40 MB |
-| **总计** | **~47 MB** |
+发布构建校验版本和更新日志，整理安装包、许可证、签名更新包和 SHA-256 清单；所有目标成功后才公开 Release。流程见 [开发文档](DEVELOPMENT.md#发布)。
 
 ### 7.3 配置文件位置
 
@@ -584,17 +278,14 @@ Caddy 发布的是压缩包（Linux/macOS 为 `.tar.gz`，Windows 为 `.zip`）�
 | macOS | `~/Library/Application Support/com.caddy-proxy-tools.desktop/config.json` |
 | Windows | `%APPDATA%\com.caddy-proxy-tools.desktop\config.json` |
 
+备份在同目录的 `backups`，应用标识保留兼容名称以支持升级。数据路径和配置的使用方式见 [使用说明](USAGE.md)。
+
 ---
 
-## 8. 与现有版本的差异
+## 8. 支持范围与限制
 
-| 维度 | 现有版本 (Go) | Tauri 版本 |
-|------|--------------|-----------|
-| 后端语言 | Go | Rust |
-| 运行方式 | 独立服务器 | 桌面应用 |
-| Caddy | 需系统安装 | 内置 sidecar |
-| API | HTTP REST + WebSocket | Tauri IPC + Events |
-| 前端 | 嵌入式 SPA | Tauri WebView |
-| 配置存储 | 当前目录 config.json | 系统 AppData 目录 |
-| 部署 | Docker / 手动 | 安装包 |
-| 多实例 | 支持（多服务器） | 单机（可连接远程） |
+- Windows 已完成本地运行验证；四个原生目标有 CI 检查和安装包构建，macOS / Linux 仍需实际安装验证。
+- macOS 当前使用 ad hoc 签名，未配置 Developer ID 签名和 Apple 公证；登录自启仅支持 Windows。
+- React 19 和 Tailwind CSS 4 需要现代 WebView：Windows 应保持 WebView2 更新，macOS / Linux 需要 Safari 16.4 同代及以后的 WebKit 能力。
+- 切换环境后新请求使用所选后端，已有 WebSocket、SSE 等长连接需要重连。
+- 当前仅支持 Caddy 引擎。
