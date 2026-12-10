@@ -5977,10 +5977,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-Rust: cookie@0.18.1
+Rust: cookie@0.18.3
 Declared license: MIT OR Apache-2.0
 Authors: Sergio Benitez <sb@sergio.bz>; Alex Crichton <alex@alexcrichton.com>
-Source: https://crates.io/crates/cookie/0.18.1
+Source: https://crates.io/crates/cookie/0.18.3
 
 --- LICENSE-APACHE ---
 Apache License
