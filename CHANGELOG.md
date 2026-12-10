@@ -15,6 +15,7 @@ Moss ProxySwitch 的公开版本从 `0.1.0` 开始。
 - 升级 React Router 至 7.18.4，修复旧版路由依赖的重定向与 SSR 相关安全告警，保留现有应用入口。
 - 更新 Rustls 至 0.23.45 及证书验证依赖，修复 TLS 1.3 握手消息校验问题。
 - 更新 js-yaml、brace-expansion 和 minimatch 的安全补丁，同步第三方许可证清单，并记录 GLib 与 braces 依赖的上游修复限制。
+- 更新 Rust cookie 依赖至 0.18.3，同步第三方许可证清单，私有 Cookie 加密使用操作系统生成的 nonce。
 
 ## [0.2.1] - 2026-10-22
 
