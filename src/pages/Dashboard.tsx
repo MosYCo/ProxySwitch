@@ -28,7 +28,7 @@ import { useAppUpdater } from "@/hooks/useAppUpdater"
 import { useAppSettings } from "@/hooks/useAppSettings"
 import { healthCheckEnabled, resolveProxyOptions } from "@/lib/settings"
 import { useProjects } from "@/hooks/useProjects"
-import { useWebSocket } from "@/hooks/useWebSocket"
+import { useAppEvents } from "@/hooks/useAppEvents"
 import { useCaddyStatus } from "@/hooks/useCaddyStatus"
 import { useDialogs } from "@/hooks/useDialogs"
 import { proxyApi } from "@/api"
@@ -78,7 +78,7 @@ export function Dashboard() {
   const [caddyAction, setCaddyAction] = useState<"start" | "stop" | "restart" | null>(null)
   const [changingProject, setChangingProject] = useState<string | null>(null)
 
-  const { isConnected, connectionError, on } = useWebSocket("/ws/events")
+  const { isConnected, connectionError, on } = useAppEvents()
 
   const {
     caddyStatus,

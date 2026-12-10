@@ -1,14 +1,5 @@
 import { useState, useEffect, useCallback } from "react"
-import { caddyApi } from "@/api"
-
-export interface CaddyStatus {
-  running: boolean
-  managed: boolean
-  pid: number
-  uptime_secs: number
-  reachable: boolean
-  error?: string
-}
+import { caddyApi, type CaddyStatus } from "@/api"
 
 export function useCaddyStatus(refreshDeps?: () => void) {
   const [caddyStatus, setCaddyStatus] = useState<CaddyStatus | null>(null)

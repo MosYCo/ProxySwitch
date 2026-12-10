@@ -2,10 +2,10 @@ import { useEffect, useRef, useCallback, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { createEventSubscription } from "@/lib/eventSubscription"
 import { workspaceEventNames, type AppEventName } from "@/lib/appEvents"
-interface WebSocketEvent { type: string; data: unknown }
-type EventHandler = (event: WebSocketEvent) => void
+interface AppEvent { type: string; data: unknown }
+type EventHandler = (event: AppEvent) => void
 
-export function useWebSocket(_url: string) {
+export function useAppEvents() {
   const [isConnected, setIsConnected] = useState(false)
   const [connectionError, setConnectionError] = useState<string | null>(null)
   const handlersRef = useRef<Map<string, Set<EventHandler>>>(new Map())

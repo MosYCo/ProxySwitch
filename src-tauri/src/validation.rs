@@ -1,6 +1,5 @@
 use crate::model::{Config, Environment, Project};
 use anyhow::{bail, Result};
-use std::net::ToSocketAddrs;
 
 pub fn validate_config(config: &Config) -> Result<()> {
     crate::preferences::validate_settings(&config.settings)?;
@@ -152,27 +151,17 @@ pub fn validate_backend_addr(addr: &str) -> Result<()> {
         return Ok(());
     }
 
-    // Parse as host:port
-    match addr.to_socket_addrs() {
-        Ok(mut addrs) => {
-            if addrs.next().is_none() {
-                bail!("addr must resolve to a valid address");
-            }
-        }
-        Err(_) => {
-            // Try splitting manually
-            let parts: Vec<&str> = addr.splitn(2, ':').collect();
-            if parts.len() != 2 || parts[0].is_empty() {
-                bail!("addr must be a valid URL or host:port");
-            }
-            let port: u16 = parts[1]
-                .parse()
-                .map_err(|_| anyhow::anyhow!("addr port must be valid"))?;
-            validate_port(port)?;
-        }
+    // Validate syntax without DNS: unreachable environments can be saved offline.
+    let (host, port) = addr
+        .rsplit_once(':')
+        .ok_or_else(|| anyhow::anyhow!("addr must be a valid URL or host:port"))?;
+    if host.is_empty() || url::Host::parse(host).is_err() {
+        bail!("addr must have a valid host");
     }
-
-    Ok(())
+    let port: u16 = port
+        .parse()
+        .map_err(|_| anyhow::anyhow!("addr port must be valid"))?;
+    validate_port(port)
 }
 
 fn validate_port(port: u16) -> Result<()> {
@@ -180,4 +169,47 @@ fn validate_port(port: u16) -> Result<()> {
         bail!("addr port must be between 1 and 65535");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_backend_addr;
+
+    #[test]
+    fn backend_validation_accepts_offline_hosts_and_ipv6_without_resolving() {
+        for addr in [
+            "backend.invalid:8080",
+            "backend.invalid:80",
+            "backend.invalid:443",
+            "127.0.0.1:3000",
+            "[::1]:8080",
+            "http://backend.invalid",
+            "https://backend.invalid:8443/base",
+            "https://[::1]/api",
+        ] {
+            assert!(validate_backend_addr(addr).is_ok(), "{}", addr);
+        }
+    }
+
+    #[test]
+    fn backend_validation_rejects_zero_ports_and_malformed_authorities() {
+        for addr in [
+            "127.0.0.1:0",
+            "[::1]:0",
+            "backend.invalid:0",
+            "http://127.0.0.1:0",
+            "backend.invalid:65536",
+            "backend.invalid:abc",
+            "backend.invalid",
+            ":8080",
+            "::1:8080",
+            "backend.invalid/path:8080",
+            "user@backend.invalid:8080",
+            "http://user:password@backend.invalid",
+            "https://backend.invalid?token=value",
+            "https://backend.invalid#fragment",
+        ] {
+            assert!(validate_backend_addr(addr).is_err(), "{}", addr);
+        }
+    }
 }
