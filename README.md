@@ -1,6 +1,6 @@
-<p align="center"><img src="src-tauri/icons/app-icon.svg" width="84" alt="Moss ProxySwitch" /></p>
+<p align="center"><img src="src-tauri/icons/app-icon.svg" width="84" alt="BackSwitch" /></p>
 
-# Moss ProxySwitch
+# BackSwitch
 
 **固定入口，随时切换后端环境。**
 
@@ -55,7 +55,7 @@ Windows 已完成本地运行验证；三端已通过 GitHub Actions 原生检�
 
 设置包含「启动与退出」「请求与日志」「健康检查」「代理默认值」「Caddy 引擎」「数据与备份」六类。代理参数按全局、项目、环境逐层继承，详细规则见 [使用说明](docs/USAGE.md)。
 
-Windows 配置默认保存在 `%APPDATA%\com.caddy-proxy-tools.desktop\config.json`，自动备份位于同目录的 `backups`；可在数据与备份页查看和复制备份路径。用户配置、备份和日志不随源码上传。
+Windows 配置默认保存在 `%APPDATA%\com.backswitch.desktop\config.json`，自动备份位于同目录的 `backups`；可在数据与备份页查看和复制备份路径。用户配置、备份和日志不随源码上传。
 
 ![设置页](docs/screenshots/settings.png)
 

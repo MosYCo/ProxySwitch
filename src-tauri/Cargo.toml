@@ -1,10 +1,10 @@
 [package]
-name = "caddy-proxy-tools"
+name = "backswitch"
 version = "0.2.1"
 edition = "2021"
 rust-version = "1.96"
 license = "MIT"
-description = "Moss ProxySwitch - Local proxy and backend environment switcher"
+description = "BackSwitch - Local proxy and backend environment switcher"
 authors = ["Moss"]
 
 [build-dependencies]

@@ -1,8 +1,8 @@
-# Moss ProxySwitch - 产品文档
+# BackSwitch - 产品文档
 
 ## 1. 产品概述
 
-**Moss ProxySwitch** 是面向前端开发的桌面端本地代理与环境切换工具。前端配置一个固定代理入口后，即可在开发、测试、预发布和生产后端之间切换，无需修改前端地址或重启开发服务。产品基于 Tauri 2 + React + Rust 构建，当前内置 Caddy 作为代理引擎。
+**BackSwitch** 是面向前端开发的桌面端本地代理与环境切换工具。前端配置一个固定代理入口后，即可在开发、测试、预发布和生产后端之间切换，无需修改前端地址或重启开发服务。产品基于 Tauri 2 + React + Rust 构建，当前内置 Caddy 作为代理引擎。
 
 ### 1.1 核心价值
 - **开箱即用**: 内置 Caddy 二进制，用户无需单独安装
@@ -170,7 +170,7 @@ Windows 登录自启仅在用户保存该选项后修改当前用户的启动项
 
 客户端通过 HTTP `GET /config/` 读取配置、`POST /load` 加载完整配置，单次请求超时 10 秒。管理接口请求不走系统代理或自动重定向。
 
-**外部实例的配置边界**：管理地址上存在可达的外部 Caddy 时，应用仍可通过 Admin API 保存、切换和重载代理配置。这些操作会用 Moss ProxySwitch 生成的完整配置替换该实例的运行配置，不会合并外部自定义路由。停止、退出和安装应用更新只停止本应用托管的子进程；外部实例的 stdout / stderr 不会被采集为请求记录或引擎日志。
+**外部实例的配置边界**：管理地址上存在可达的外部 Caddy 时，应用仍可通过 Admin API 保存、切换和重载代理配置。这些操作会用 BackSwitch 生成的完整配置替换该实例的运行配置，不会合并外部自定义路由。停止、退出和安装应用更新只停止本应用托管的子进程；外部实例的 stdout / stderr 不会被采集为请求记录或引擎日志。
 
 #### 5.3.3 配置生成 (Generator)
 
@@ -274,11 +274,11 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 
 | 平台 | 路径 |
 |------|------|
-| Linux | `~/.config/com.caddy-proxy-tools.desktop/config.json` |
-| macOS | `~/Library/Application Support/com.caddy-proxy-tools.desktop/config.json` |
-| Windows | `%APPDATA%\com.caddy-proxy-tools.desktop\config.json` |
+| Linux | `~/.config/com.backswitch.desktop/config.json` |
+| macOS | `~/Library/Application Support/com.backswitch.desktop/config.json` |
+| Windows | `%APPDATA%\com.backswitch.desktop\config.json` |
 
-备份在同目录的 `backups`，应用标识保留兼容名称以支持升级。数据路径和配置的使用方式见 [使用说明](USAGE.md)。
+备份在同目录的 `backups`。数据路径和配置的使用方式见 [使用说明](USAGE.md)。
 
 ---
 

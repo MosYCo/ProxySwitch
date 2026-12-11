@@ -1,10 +1,10 @@
 # 开发与可复现构建
 
-## 应用名称与升级兼容
+## 应用名称与内部标识
 
-对外名称为 **Moss ProxySwitch**，副标题为「固定入口，随时切换后端环境」；当前支持的代理引擎为 Caddy。窗口、托盘和发布说明使用 `src-tauri/tauri.conf.json` 的 `productName`，侧栏同步该名称。
+对外名称为 **BackSwitch**，副标题为「固定入口，随时切换后端环境」；当前支持的代理引擎为 Caddy。窗口、托盘和发布说明使用 `src-tauri/tauri.conf.json` 的 `productName`，侧栏同步该名称。
 
-应用标识 `com.caddy-proxy-tools.desktop`、Rust 包与可执行文件名 `caddy-proxy-tools`、主题存储键及 Windows 自启注册表值保留兼容名称，确保升级后继续读取已有配置并管理原自启项。不要仅为统一品牌替换这些内部标识。GitHub 仓库与前端包名使用 `moss-proxyswitch`。
+应用标识为 `com.backswitch.desktop`，Rust 包与可执行文件名为 `backswitch`；前端包名、本地存储键前缀和 Windows 自启注册表值同样使用 BackSwitch 命名。旧版 `caddy-proxy-tools` 标识对应的配置、本地设置与自启项不再迁移。
 
 ## 版本约定
 
@@ -137,7 +137,7 @@ git fetch github
 git switch master
 git pull --ff-only github master
 # 将版本号替换为本次已完成发布准备的版本。
-git tag -a v0.2.1 -m "Moss ProxySwitch 0.2.1"
+git tag -a v0.2.1 -m "BackSwitch 0.2.1"
 git push github v0.2.1
 ```
 

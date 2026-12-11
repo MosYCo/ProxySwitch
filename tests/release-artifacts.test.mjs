@@ -14,24 +14,24 @@ const version = '0.1.0'
 const signer = createTestSigner()
 const release = { version, date: '2026-10-21', markdown: '# Test release\n\n- Update fixture\n' }
 const installers = {
-  'windows-x64': ['Moss ProxySwitch_0.1.0_x64-setup.exe', 'Moss ProxySwitch_0.1.0_x64_en-US.msi'],
-  'linux-x64': ['Moss ProxySwitch_0.1.0_amd64.deb', 'Moss ProxySwitch-0.1.0-1.x86_64.rpm', 'Moss ProxySwitch_0.1.0_amd64.AppImage'],
-  'macos-arm64': ['Moss ProxySwitch_0.1.0_aarch64.dmg'],
-  'macos-x64': ['Moss ProxySwitch_0.1.0_x64.dmg'],
+  'windows-x64': ['BackSwitch_0.1.0_x64-setup.exe', 'BackSwitch_0.1.0_x64_en-US.msi'],
+  'linux-x64': ['BackSwitch_0.1.0_amd64.deb', 'BackSwitch-0.1.0-1.x86_64.rpm', 'BackSwitch_0.1.0_amd64.AppImage'],
+  'macos-arm64': ['BackSwitch_0.1.0_aarch64.dmg'],
+  'macos-x64': ['BackSwitch_0.1.0_x64.dmg'],
 }
 
 const publishedInstallers = [
-  'Moss.ProxySwitch_0.1.0_x64-setup.exe',
-  'Moss.ProxySwitch_0.1.0_x64_en-US.msi',
-  'Moss.ProxySwitch_0.1.0_amd64.deb',
-  'Moss.ProxySwitch-0.1.0-1.x86_64.rpm',
-  'Moss.ProxySwitch_0.1.0_amd64.AppImage',
-  'Moss.ProxySwitch_0.1.0_aarch64.dmg',
-  'Moss.ProxySwitch_0.1.0_x64.dmg',
+  'BackSwitch_0.1.0_x64-setup.exe',
+  'BackSwitch_0.1.0_x64_en-US.msi',
+  'BackSwitch_0.1.0_amd64.deb',
+  'BackSwitch-0.1.0-1.x86_64.rpm',
+  'BackSwitch_0.1.0_amd64.AppImage',
+  'BackSwitch_0.1.0_aarch64.dmg',
+  'BackSwitch_0.1.0_x64.dmg',
 ]
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'proxyswitch-release-'))
+  const root = await mkdtemp(join(tmpdir(), 'backswitch-release-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const input = join(root, 'input'), output = join(root, 'output')
   for (const target of buildTargets) {
@@ -65,22 +65,22 @@ const merge = (input, output) => mergeRelease(input, output, version, buildTarge
 
 test('installer names cover Windows, both macOS architectures, and Linux including RPM', () => {
   for (const name of Object.values(installers).flat()) assert.equal(isCurrentInstaller(name, version), true, name)
-  for (const name of ['Moss_0.1.01_x64.dmg', 'Moss_0.1.0.1_x64.exe', 'Moss_0.1.0_x64.exe.sig', 'moss-0.1.1-1.x86_64.rpm', '../Moss_0.1.0_x64.dmg', 'caddy.exe']) assert.equal(isCurrentInstaller(name, version), false, name)
+  for (const name of ['BackSwitch_0.1.01_x64.dmg', 'BackSwitch_0.1.0.1_x64.exe', 'BackSwitch_0.1.0_x64.exe.sig', 'backswitch-0.1.1-1.x86_64.rpm', '../ProxySwitch_0.1.0_x64.dmg', 'caddy.exe']) assert.equal(isCurrentInstaller(name, version), false, name)
 })
 
 test('public filenames match GitHub download names and reject characters GitHub would rename', () => {
   assert.deepEqual(Object.values(installers).flat().map(publicReleaseName), publishedInstallers)
   for (const name of commonReleaseFiles(version)) assert.equal(publicReleaseName(name), name)
-  for (const name of ['../outside.exe', '.hidden.exe', 'Moss#ProxySwitch.exe', 'Moss\tProxySwitch.exe', 'Moss.exe.']) assert.throws(() => publicReleaseName(name), /Unsafe public release filename/)
+  for (const name of ['../outside.exe', '.hidden.exe', 'BackSwitch#BackSwitch.exe', 'BackSwitch\tBackSwitch.exe', 'BackSwitch.exe.']) assert.throws(() => publicReleaseName(name), /Unsafe public release filename/)
 })
 
 test('collection ignores stale bundles, other versions and unrelated executables', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'proxyswitch-collection-'))
+  const root = await mkdtemp(join(tmpdir(), 'backswitch-collection-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const nested = join(root, 'rpm'); await mkdir(nested)
   const current = join(nested, installers['linux-x64'][1])
   const stale = join(root, installers['windows-x64'][0])
-  for (const path of [current, stale, join(root, 'Moss_0.0.9_x64.dmg'), join(root, 'caddy.exe')]) await writeFile(path, 'fixture')
+  for (const path of [current, stale, join(root, 'BackSwitch_0.0.9_x64.dmg'), join(root, 'caddy.exe')]) await writeFile(path, 'fixture')
   await utimes(stale, new Date(0), new Date(0))
   assert.deepEqual((await collectInstallers(root, version, Date.now())).map((path) => basename(path)), [basename(current)])
   assert.throws(() => validateInstallerKinds([basename(current)], ['deb', 'rpm', 'appimage']), /Missing installer format/)
@@ -130,7 +130,7 @@ test('publication rejects incomplete, inconsistent, altered or ambiguous artifac
     }, /Duplicate installer name/],
     ['filenames collide after GitHub normalization', async (input) => {
       const directory = join(input, 'macos-x64')
-      const name = 'Moss.ProxySwitch_0.1.0_aarch64.dmg'
+      const name = 'BackSwitch_0.1.0_aarch64.dmg'
       await rename(join(directory, installers['macos-x64'][0]), join(directory, name))
       await refreshSums(directory)
     }, /Duplicate installer name/],
@@ -177,10 +177,10 @@ test('updater rejects another signing key and altered trusted comments', () => {
 })
 
 test('macOS collection rejects stale versionless archives and absent signatures', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'proxyswitch-mac-update-'))
+  const root = await mkdtemp(join(tmpdir(), 'backswitch-mac-update-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const directory = join(root, 'macos'); await mkdir(directory)
-  const archive = join(directory, 'Moss ProxySwitch.app.tar.gz')
+  const archive = join(directory, 'BackSwitch.app.tar.gz')
   await writeFile(archive, 'fixture')
   await assert.rejects(collectMacUpdate(root, Date.now()), { code: 'ENOENT' })
   await writeFile(`${archive}.sig`, 'fixture signature')

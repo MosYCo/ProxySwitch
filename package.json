@@ -1,5 +1,5 @@
 {
-  "name": "moss-proxyswitch",
+  "name": "backswitch",
   "description": "Local proxy and backend environment switcher",
   "author": "Moss",
   "private": true,

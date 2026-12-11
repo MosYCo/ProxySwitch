@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { updaterApi, type AppUpdate, type UpdaterStatus, type UpdateProgress } from "@/api/updater"
 import { useToastContext } from "@/contexts/ToastContext"
 
-const preferenceKey = "caddy-proxy-tools.updates.auto-check"
+const preferenceKey = "backswitch.updates.auto-check"
 type UpdatePhase = "idle" | "checking" | "latest" | "available" | "downloading" | "downloaded" | "installing" | "error"
 
 export function useAppUpdater() {

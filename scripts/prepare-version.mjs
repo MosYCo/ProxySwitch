@@ -42,7 +42,7 @@ export function planVersion(files, requested = 'patch', date = new Date().toLoca
     updated[file] = files[file].replace(/^(  "version":\s*")[^"]+("[,\s]*\r?)$/m, `$1${version}$2`)
   }
   updated['src-tauri/Cargo.toml'] = files['src-tauri/Cargo.toml'].replace(/(^\[package\][\s\S]*?^version\s*=\s*")[^"]+/m, `$1${version}`)
-  updated['src-tauri/Cargo.lock'] = files['src-tauri/Cargo.lock'].replace(/(\[\[package\]\]\s*\r?\nname = "caddy-proxy-tools"\s*\r?\nversion = ")[^"]+/, `$1${version}`)
+  updated['src-tauri/Cargo.lock'] = files['src-tauri/Cargo.lock'].replace(/(\[\[package\]\]\s*\r?\nname = "backswitch"\s*\r?\nversion = ")[^"]+/, `$1${version}`)
   validateVersions(JSON.parse(updated['package.json']), JSON.parse(updated['src-tauri/tauri.conf.json']), updated['src-tauri/Cargo.toml'], updated['src-tauri/Cargo.lock'])
   if (JSON.parse(updated['package.json']).version !== version) throw new Error('无法更新版本字段，请检查文件格式')
   return { current, version, branch: `codex/prepare-${version}`, files: updated, notes: release.markdown }

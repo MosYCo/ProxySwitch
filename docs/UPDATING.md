@@ -33,12 +33,12 @@ https://github.com/MosYCo/ProxySwitch/releases/latest/download/latest.json
 - `TAURI_SIGNING_PRIVATE_KEY`：Tauri 签名私钥的完整内容。
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：对应的私钥密码。
 
-首次配置可用 `pnpm tauri signer generate -w <安全目录>/proxyswitch.key` 生成密钥，将 `.pub` 文件中的完整公钥字符串写入 Tauri 配置，再将私钥及密码保存到仓库 Secrets。已配置的项目应复用同一密钥；丢失或随意替换私钥会导致已安装应用无法验证后续更新。请将私钥与密码分别备份到安全位置，保留公钥。
+首次配置可用 `pnpm tauri signer generate -w <安全目录>/backswitch.key` 生成密钥，将 `.pub` 文件中的完整公钥字符串写入 Tauri 配置，再将私钥及密码保存到仓库 Secrets。已配置的项目应复用同一密钥；丢失或随意替换私钥会导致已安装应用无法验证后续更新。请将私钥与密码分别备份到安全位置，保留公钥。
 
 本地打包时在当前 PowerShell 会话设置密钥，不要写入源码或命令日志：
 
 ```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw '<安全目录>\proxyswitch.key'
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw '<安全目录>\backswitch.key'
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content -Raw '<安全目录>\password.txt'
 pnpm tauri:build
 ```
