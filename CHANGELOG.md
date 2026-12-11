@@ -20,10 +20,11 @@ BackSwitch 的公开版本从 `0.1.0` 开始。
 
 ### 依赖与安全维护
 
-- 升级 React Router 至 7.18.4，修复旧版路由依赖的重定向与 SSR 相关安全告警，保留现有应用入口。
-- 更新 Rustls 至 0.23.45 及证书验证依赖，修复 TLS 1.3 握手消息校验问题。
-- 更新 js-yaml、brace-expansion 和 minimatch 的安全补丁，同步第三方许可证清单，并记录 GLib 与 braces 依赖的上游修复限制。
-- 更新 Rust cookie 依赖至 0.18.3，同步第三方许可证清单，私有 Cookie 加密使用操作系统生成的 nonce。
+- 升级 Cargo 依赖组：Tauri 2.13、GLib 0.22、zip 9.9 等，修复 zip 与 GLib 安全公告，并刷新许可证清单。
+- 将 Rustls 升级到 0.23.46、Rust cookie 升级到 0.18.3，修复 TLS 与 Cookie 相关安全公告；私有 Cookie 加密使用操作系统生成的 nonce。
+- 将 reqwest 升级到 0.13.4，同步新的 rustls/aws-lc-rs 依赖与许可证清单。
+- 升级前端依赖：React Router 7.18.7、Vite 6.4.6、Tailwind CSS 4.3.5、shadcn CLI 4.23.1 及官方组件源码，修复 React Router 与 Vite 的已知安全告警。
+- 升级研发与构建工具：@typescript-eslint 7.18、@vitejs/plugin-react 5.2、cross-spawn 7.1.2、actions/upload-artifact 7.0.2，并更新 js-yaml、brace-expansion、minimatch 等传递依赖的安全补丁。
 
 ## [0.2.1] - 2026-10-22
 
