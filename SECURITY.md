@@ -15,8 +15,8 @@
 
 ## 已知上游依赖限制
 
-2026-10-22 核查：Linux 的 Tauri 2 → GTK / WebKitGTK 依赖链仍使用 `glib 0.18.5`，命中 [GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)（`VariantStrIter` 迭代器的不健全实现）。公告标注的修复版本为 `0.20.0`，无法作为 0.18.x 的补丁直接替换；单独新增新版 GLib 依赖也不会修复旧依赖链。
+2026-12-11 核查：
 
-此问题保留为待处理告警，等待兼容的上游修复或 GTK 依赖链迁移；未将其标为已修复或关闭安全提醒。应用业务代码没有直接调用该迭代器，但这不能证明上游代码不可触达。复查时可运行 `cargo tree --locked --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu -i glib` 核对来源，并在升级后重新验证 Linux 构建与界面运行。
-
-同日 `pnpm audit` 报告 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm)：开发工具通过 `fast-glob` / `micromatch` 引入的 `braces 3.0.3` 在解析深层嵌套模式时可能耗尽栈。审计标注修复版本为 `>=3.0.4`，但核查时 npm registry 最新可获取版本仍为 `3.0.3`。此依赖用于开发工具，不随前端生产依赖打包；仍保留告警，待修复版本发布后更新锁文件并重新执行审计。避免让开发工具解析来源不可信的 glob 模式。
+- 此前记录的 GLib 0.18.5 告警（[GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)）已随 GLib 0.22.11 升级修复，Linux 构建与界面运行由 CI 验证。
+- 开发工具通过 `fast-glob` / `micromatch` 引入的 `braces 3.0.3` 仍命中 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm)；审计标注修复版本为 `>=3.0.4`，但 npm registry 仍无该版本，继续保留告警。避免让开发工具解析来源不可信的 glob 模式。
+- `@typescript-eslint/typescript-estree` 依赖 `minimatch ^9.0.4`，`minimatch 9.x` 仍命中 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) 与 [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)；ESLint 8 依赖链中的 `glob 7.2.3` 命中 [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)。两者的修复版本分别为 11.0.8 与 14.0.6，需随上游或 ESLint 9 迁移处理；它们仅用于研发工具，不随应用产物打包。
