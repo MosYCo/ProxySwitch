@@ -1,31 +1,68 @@
-<p align="center"><img src="src-tauri/icons/app-icon.svg" width="84" alt="BackSwitch" /></p>
+<p align="center"><img src="src-tauri/icons/app-icon.svg" width="96" alt="BackSwitch" /></p>
 
-# BackSwitch
+<h1 align="center">BackSwitch</h1>
 
-**固定入口，随时切换后端环境。**
+<p align="center"><strong>固定入口，随时切换后端环境。</strong></p>
 
-面向前端开发的本地代理与环境切换工具。前端始终访问同一个代理入口，在开发、测试、预发布和生产等后端环境之间快速切换，无需修改前端地址或重启开发服务，并可直接查看请求、代理状态和引擎日志。当前版本使用 Caddy 作为代理引擎。
+<p align="center">面向前端开发的本地代理与环境切换工具</p>
 
-[下载 Windows 安装包](../../releases/latest) · [使用说明](docs/USAGE.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md)
+<p align="center">
+  <a href="../../releases/latest">下载安装包</a> ·
+  <a href="docs/USAGE.md">使用说明</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="CONTRIBUTING.md">参与贡献</a>
+</p>
 
-首次开源版本为 **v0.1.0**。从 0.2.1 及更早版本升级到 0.2.2 时应用标识已改为 BackSwitch，旧配置不会自动迁移；请先阅读 [应用更新](docs/UPDATING.md) 中的「0.2.2 命名与数据目录变更」。
+前端只配置一个固定的本地代理入口，就能在开发、测试、预发布和生产后端之间切换，无需修改前端地址或重启开发服务。请求记录、代理状态与引擎日志集中在同一个桌面应用里，当前使用 Caddy 作为代理引擎。
 
 ![项目总览](docs/screenshots/overview.png)
 
-## 能做什么
+## 为什么用 BackSwitch
 
-- 按项目管理本地入口、开发 / 预发布等环境，单独启停需要的项目。
-- 共用端口时按路径分流，支持自定义匹配前缀和转发路径。
-- 按项目查看请求的方法、原始路径、转发后端、状态码和耗时，筛选异常与慢请求。
-- 分别查看软件事件和 Caddy 日志，收起例行信息、合并重复记录并保留原始详情。
-- 设置健康检查、超时、Host 与请求 / 响应 Header；全局默认值可由项目和环境覆盖。
-- 导入 / 导出项目、自动备份与恢复，配置启动、自启和关闭窗口后的行为。
-- 支持深浅主题，安装包内置 Caddy，无需另行安装 Caddy 服务。
-- 自动检查正式版本，查看更新内容并下载，确认后安装重启；支持的平台及首次升级说明见 [应用更新](docs/UPDATING.md)。
+- **入口稳定**：每个项目一个固定地址，切换环境不影响前端配置。
+- **切换即时生效**：新请求立即走所选后端；WebSocket、SSE 等长连接重连后进入新环境。
+- **多项目协作**：共用端口时按路径分流，支持自定义匹配前缀与转发路径。
+- **问题可查**：按项目查看请求方法、原始路径、转发后端、状态码和耗时，快速定位异常与慢请求。
 
-## 安装与支持范围
+## 功能
 
-自动发布配置覆盖以下平台，可用安装包以 [Releases](../../releases/latest) 的实际附件为准，并可通过同页的 `SHA256SUMS.txt` 核对文件。
+**项目与环境**
+
+- 按项目管理本地入口和多个后端环境，单独启停需要的项目。
+- 环境可设置图标或 Emoji，当前环境与「已选择 · 待生效」状态清晰可见。
+- 健康检查、超时、Host、请求 / 响应 Header 等参数按全局、项目、环境逐层继承。
+
+**请求与日志**
+
+- 请求记录按项目、关键词和异常请求筛选，历史记录保留请求发生时所属的项目。
+- 分别查看软件事件与 Caddy 运行日志，收起例行信息、合并重复记录并保留原始详情。
+- 查询参数按设置脱敏后再展示和落盘；清空面板不影响磁盘日志。
+
+**引擎与更新**
+
+- 安装包内置 Caddy 2.11.4，无需单独安装；可启动、停止和重启，并管理外部实例的边界行为。
+- 自动检查正式版本，查看中文更新说明并下载；签名校验通过后由你确认安装。
+- 支持浅色、深色与跟随系统主题，记住侧栏展开状态。
+
+**配置与恢复**
+
+- 项目、环境与偏好保存为 JSON，写入前创建备份，可在「数据与备份」中导入、导出与恢复。
+- 可从 [`examples/projects.json`](examples/projects.json) 导入示例项目，默认停用，配置好本地服务后再启用。
+
+## 快速上手
+
+1. 启动应用并创建项目，设置监听端口，例如 `8080`。
+2. 添加环境，将后端填为已运行服务的地址，例如 `http://127.0.0.1:3000`。
+3. 启用项目并启动 Caddy，使用界面显示的完整代理入口访问服务。
+4. 在项目中切换环境，或到「运行日志 → 请求记录」查看转发结果。
+
+共用端口时，为所有相关项目开启路径前缀，例如 `http://localhost:8080/myapp/`。
+
+![请求记录](docs/screenshots/requests.png)
+
+## 安装
+
+自动发布的安装包可在 [Releases](../../releases/latest) 下载，使用同页的 `SHA256SUMS.txt` 核对文件完整性。
 
 | 平台 | 架构 | 安装包 |
 | --- | --- | --- |
@@ -34,36 +71,32 @@
 | macOS 11 及以上 | Apple Silicon（ARM64） | DMG |
 | macOS 11 及以上 | Intel（x64） | DMG |
 
-Windows 已完成本地运行验证；三端已通过 GitHub Actions 原生检查并生成安装包，macOS / Linux 仍需实际安装验证。macOS 构建目前使用 ad hoc 签名，尚未配置 Apple Developer ID 签名与公证。登录自启目前仅支持 Windows。
+- Windows 已完成本地运行验证；请保持 WebView2 更新。登录自启目前仅支持 Windows。
+- macOS 构建使用 ad hoc 签名，尚未配置 Apple Developer ID 签名与公证；需要 Safari 16.4 同代及以后的系统 WebKit。
+- Linux 需要相应的现代 WebKitGTK；DEB / RPM 安装版通过发布页手动更新。
+- macOS / Linux 已通过 GitHub Actions 原生检查并生成安装包，仍需实际安装验证。
 
-当前源码的界面基于 React 19、Tailwind CSS 4 和官方 shadcn/ui。Windows 请保持 WebView2 更新；macOS 需要 Safari 16.4 同代及以后的系统 WebKit，Linux 需要相应的现代 WebKitGTK。基础组件的新增和升级见 [界面组件维护](docs/UI.md)。
+从 0.2.1 及更早版本升级到 0.2.2 时应用标识已改为 BackSwitch，旧配置不会自动迁移。升级前请在旧版导出配置，升级后在新版导入，并按需重新开启自启；详见 [应用更新](docs/UPDATING.md) 中的「0.2.2 命名与数据目录变更」。
 
-## 快速上手
+## 数据与备份
 
-1. 启动应用并创建项目，设置监听端口，例如 `8080`。
-2. 添加环境，将后端填为已运行服务的地址，例如 `http://127.0.0.1:3000`。
-3. 启用项目并启动 Caddy，使用界面显示的完整代理入口访问服务。
-4. 在项目中切换环境，或到「运行日志 → 请求记录」查看请求转发结果。
+配置文件为系统应用数据目录下的 `config.json`：
 
-切换后新请求使用所选环境；已有的 WebSocket、SSE 等长连接需要重连才会进入新环境。
+| 平台 | 路径 |
+| --- | --- |
+| Windows | `%APPDATA%\com.backswitch.desktop\config.json` |
+| macOS | `~/Library/Application Support/com.backswitch.desktop/config.json` |
+| Linux | `~/.config/com.backswitch.desktop/config.json` |
 
-共用端口时，为所有相关项目开启路径前缀。也可以从「设置 → 数据与备份」导入 [示例项目](examples/projects.json)；示例默认停用，配置好本地服务后再启用。
-
-![请求记录](docs/screenshots/requests.png)
-
-## 应用设置与数据
-
-设置包含「启动与退出」「请求与日志」「健康检查」「代理默认值」「Caddy 引擎」「数据与备份」六类。代理参数按全局、项目、环境逐层继承，详细规则见 [使用说明](docs/USAGE.md)。
-
-Windows 配置默认保存在 `%APPDATA%\com.backswitch.desktop\config.json`，自动备份位于同目录的 `backups`；可在数据与备份页查看和复制备份路径。用户配置、备份和日志不随源码上传。
+自动备份位于同目录的 `backups/`，默认保留最近 10 份，可在「设置 → 数据与备份」查看和复制路径。用户配置、备份和日志不随源码上传。
 
 ![设置页](docs/screenshots/settings.png)
 
-以上截图使用示例数据，通过 `docs/preview.html` 渲染实际界面组件，不包含用户的项目、地址或请求日志。
+> 截图使用示例数据，由 `docs/preview.html` 渲染实际界面组件，不包含用户的项目、地址或请求日志。
 
 ## 从源码运行
 
-安装 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/) 和 Rustup，使用 Node.js **24.18.0**、pnpm **11.10.0**、Rust **1.96.1**。版本由仓库文件固定。
+安装 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/) 和 Rustup，并准备仓库固定的工具链：Node.js **24.18.0**、pnpm **11.10.0**、Rust **1.96.1**。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -71,11 +104,11 @@ pnpm download-caddy
 pnpm tauri:dev
 ```
 
-下载器固定 Caddy **2.11.4**，核对官方 SHA-512、固定归档 SHA-256 和二进制 SHA-256。已验证缓存可离线复用。完整环境、检查命令和升级步骤见 [开发文档](docs/DEVELOPMENT.md)。
+`pnpm download-caddy` 固定 Caddy **2.11.4**，核对官方 SHA-512、固定归档 SHA-256 和二进制 SHA-256；缓存可离线复用。完整环境、检查命令与升级步骤见 [开发文档](docs/DEVELOPMENT.md)。
 
-仓库默认分支为 `master`，用于稳定版本与发布；日常开发从 `develop` 创建短期分支，贡献 PR 面向 `develop`。分支与发版步骤见 [开发流程](docs/DEVELOPMENT.md#分支与开发流程)。
+仓库默认分支为 `master`，用于稳定版本与发布；日常开发从 `develop` 创建短期分支，贡献 PR 面向 `develop`。
 
-## 构建与发布
+## 测试与打包
 
 ```sh
 pnpm test
@@ -84,14 +117,23 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 pnpm tauri:build
 ```
 
-打包前会检查版本和更新日志，生成依赖许可声明；产物整理到 `artifacts/<版本>/<平台>/`，包含安装包、中文更新日志、许可证及 SHA-256 文件。已有平台发布目录不会被覆盖。
+打包前会检查版本与更新日志并生成依赖许可声明，产物整理到 `artifacts/<版本>/<平台>/`，包含安装包、中文更新日志、许可证与 SHA-256 文件；已有平台的发布目录不会被覆盖。更新包与签名需要仓库 Secrets 中的签名私钥，配置与验证见 [应用更新](docs/UPDATING.md)。
 
-打包与标签发布需要配置更新签名私钥，GitHub Actions 使用仓库 Secrets。更新包、签名和统一的 `latest.json` 会随 Release 发布，密钥配置与验证见 [应用更新](docs/UPDATING.md)。普通检查无需私钥。
+GitHub Actions 在提交和 PR 上运行四个目标的原生检查；推送与应用版本一致的 `v<版本>` 标签后构建三端安装包，完整成功后统一发布安装包、更新日志、许可证与 `latest.json`。
 
-GitHub Actions 在提交和 PR 上运行四个目标的原生检查，推送与应用版本一致的 `v<版本>` 标签时构建三端安装包。所有目标成功并通过产物完整性校验后，汇总发布安装包、更新日志、许可证和统一的 SHA-256 文件。首次公开的操作和仓库设置见 [开源发布说明](docs/OPEN_SOURCE.md)。
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [使用说明](docs/USAGE.md) | 项目、环境、日志、设置与导入导出的操作细节 |
+| [产品文档](docs/PRODUCT.md) | 功能范围、技术栈、界面与平台支持 |
+| [应用更新](docs/UPDATING.md) | 应用内更新、升级说明与发布签名配置 |
+| [开发文档](docs/DEVELOPMENT.md) | 固定工具链、检查命令、分支与发布流程 |
+| [界面组件维护](docs/UI.md) | 官方 shadcn/ui 组件的新增与升级 |
+| [开源发布说明](docs/OPEN_SOURCE.md) | 首次公开与仓库设置 |
 
 ## 贡献与许可证
 
-问题和建议请使用仓库 Issue 模板，代码贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)。漏洞请按 [SECURITY.md](SECURITY.md) 私密反馈。
+问题和建议请使用仓库 Issue 模板，代码贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)；漏洞请按 [SECURITY.md](SECURITY.md) 私密反馈。
 
-原创代码和图标使用 [MIT License](LICENSE)。Caddy、界面组件及其他依赖保留各自许可证，详见 [第三方软件声明](THIRD_PARTY_NOTICES.md) 和 `licenses/` 目录。公开的 TLS 测试身份仅用于自动测试，不得用于生产环境。
+原创代码和图标使用 [MIT License](LICENSE)。Caddy、界面组件及其他依赖保留各自许可证，详见 [第三方软件声明](THIRD_PARTY_NOTICES.md) 与 `licenses/` 目录。公开的 TLS 测试身份仅用于自动测试，不得用于生产环境。
