@@ -1,10 +1,10 @@
 [package]
-name = "caddy-proxy-tools"
-version = "0.2.1"
+name = "backswitch"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.96"
 license = "MIT"
-description = "Moss ProxySwitch - Local proxy and backend environment switcher"
+description = "BackSwitch - Local proxy and backend environment switcher"
 authors = ["Moss"]
 
 [build-dependencies]
@@ -17,7 +17,7 @@ tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13", features = ["json"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"

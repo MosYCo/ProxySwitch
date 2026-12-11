@@ -16,7 +16,7 @@ interface ThemeContextValue {
   setTheme: (theme: Theme) => void
 }
 
-const STORAGE_KEY = "caddy-proxy-tools.theme"
+const STORAGE_KEY = "backswitch.theme"
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 

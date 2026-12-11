@@ -1,5 +1,5 @@
 {
-  "cliVersion": "4.22.1",
+  "cliVersion": "4.23.1",
   "style": "radix-nova",
   "registry": "https://ui.shadcn.com/r/styles/radix-nova/{name}.json",
   "components": [
@@ -48,11 +48,11 @@
     "src/components/ui/dropdown-menu.tsx": "1b9c748a8ea8c2890124f316e3edf840153ef43f6df76b3ff1878d8fd37f9685",
     "src/components/ui/empty.tsx": "1280f9207787f9e7c219f7181459387b5e103606b6d91872de33a7a9752ee7a7",
     "src/components/ui/field.tsx": "8e54d2838051eeb741f6925863b690c98928b25bbb26f3cd26a5b75121d06acb",
-    "src/components/ui/input-group.tsx": "c8753d5bc132f180454c7b9f582bd9007e54bb8cae9d3ab4a545872dbb0fde8b",
+    "src/components/ui/input-group.tsx": "c8fbc28f770f62e387941f1e8d7d0d1797ad9f7653a3742a0acc96e8e88cbf0e",
     "src/components/ui/input.tsx": "75418e030b2a54dd017ac0f4588db4bbdbabca7525e88bbc9d84cb3e18bcb905",
     "src/components/ui/label.tsx": "344bde38b8531615dbf8e14af3895517c24d8ef6ce56ddeda7e2e6fe4b5d0c00",
     "src/components/ui/popover.tsx": "adfe7bd916596c7e73388ad5e184db5f6f7a47288abe3c04e2f4a6b2090be981",
-    "src/components/ui/progress.tsx": "64645ac35c13d5b9862b5535fcecc3471dcc153e8427f562046d5a7f37c8592a",
+    "src/components/ui/progress.tsx": "11470bfbc6c80a4b198a1c00b6ea6300f5b29990fdd2ac36921d1f30eb2d4aa4",
     "src/components/ui/scroll-area.tsx": "9c6cff5fff536a8d042f956df6fb6f128970bcbac2115482989288292464e4ca",
     "src/components/ui/select.tsx": "81ec673cb09a8f7586f6194eceeeb3701228be1c1582e65b094220ab9340f756",
     "src/components/ui/separator.tsx": "42aa6209fe9bec178e4009cf042c16f7e8730bfc4edbc0c39972c1f0482e7d19",

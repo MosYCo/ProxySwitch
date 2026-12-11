@@ -147,6 +147,20 @@ pub async fn list_environments(
         .ok_or_else(|| "项目不存在".into())
 }
 #[tauri::command]
+pub async fn get_environment(
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> Result<Environment, String> {
+    state
+        .store
+        .read()
+        .await
+        .get_environment(&project, &name)
+        .cloned()
+        .ok_or_else(|| format!("环境「{}/{}」不存在", project, name))
+}
+#[tauri::command]
 pub async fn create_environment(
     state: State<'_, AppState>,
     project: String,

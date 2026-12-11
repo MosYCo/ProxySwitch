@@ -12,3 +12,11 @@
 - 项目监听地址和端口决定其他设备能否访问代理；请按自己的网络需求配置。
 - 配置和备份可能包含自定义 Header。请求日志会按设置脱敏查询参数，但不要将生产密钥写入截图、Issue 或演示配置。
 - `tests/fixtures/health-test.p12` 是公开的自动测试身份，其密码也公开。它只能用于本地测试，不能用作生产证书。
+
+## 已知上游依赖限制
+
+2026-12-11 核查：
+
+- 此前记录的 GLib 0.18.5 告警（[GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)）已随 GLib 0.22.11 升级修复，Linux 构建与界面运行由 CI 验证。
+- 开发工具通过 `fast-glob` / `micromatch` 引入的 `braces 3.0.3` 仍命中 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm)；审计标注修复版本为 `>=3.0.4`，但 npm registry 仍无该版本，继续保留告警。避免让开发工具解析来源不可信的 glob 模式。
+- `@typescript-eslint/typescript-estree` 依赖 `minimatch ^9.0.4`，`minimatch 9.x` 仍命中 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) 与 [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)；ESLint 8 依赖链中的 `glob 7.2.3` 命中 [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)。两者的修复版本分别为 11.0.8 与 14.0.6，需随上游或 ESLint 9 迁移处理；它们仅用于研发工具，不随应用产物打包。

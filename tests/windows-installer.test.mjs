@@ -9,9 +9,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 test('EXE upgrade stops only Caddy from the installation directory and releases its executable', { skip: process.platform !== 'win32', timeout: 30_000 }, async t => {
   const temporary = await realpath(tmpdir())
-  const root = await mkdtemp(join(temporary, 'proxyswitch-installer-'))
+  const root = await mkdtemp(join(temporary, 'backswitch-installer-'))
   assert.equal(dirname(root), temporary)
-  assert.ok(basename(root).startsWith('proxyswitch-installer-'))
+  assert.ok(basename(root).startsWith('backswitch-installer-'))
   const children = []
   t.after(async () => {
     for (const { child, exited } of children) {

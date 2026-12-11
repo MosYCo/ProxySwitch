@@ -26,7 +26,7 @@ export function UpdateDialog({ updater, editing }: { updater: AppUpdater; editin
   const title = checking ? "正在检查更新" : downloading ? "正在下载更新" : installing ? "正在安装更新" : ready ? "更新已准备好" : release ? `发现新版本 v${release.version}` : phase === "latest" ? "已是最新版本" : phase === "error" ? "检查更新失败" : "保持应用为最新版本"
 
   return <><Dialog open={updater.open} onOpenChange={value => { if (!installing) updater.setOpen(value) }}><DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[580px]" showCloseButton={!installing} onEscapeKeyDown={event => { if (installing) event.preventDefault() }} onInteractOutside={event => { if (installing) event.preventDefault() }}>
-    <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12"><DialogTitle>应用更新</DialogTitle><DialogDescription>Moss ProxySwitch · 当前版本 v{status?.current_version || version}</DialogDescription></DialogHeader>
+    <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12"><DialogTitle>应用更新</DialogTitle><DialogDescription>BackSwitch · 当前版本 v{status?.current_version || version}</DialogDescription></DialogHeader>
     <ScrollArea type="auto" className="min-h-0 overflow-hidden [&>[data-slot=scroll-area-viewport]]:max-h-[min(520px,calc(90dvh-160px))]"><div className="space-y-5 px-5 py-5">
       <div className="flex items-center gap-3 rounded-lg border bg-muted/30 p-4" role="status" aria-live="polite">
         {checking || downloading || installing ? <Loader2 className="size-6 shrink-0 animate-spin text-primary" /> : ready || phase === "latest" ? <CheckCircle2 className="size-6 shrink-0 text-success" /> : phase === "error" ? <AlertCircle className="size-6 shrink-0 text-destructive" /> : <Download className="size-6 shrink-0 text-primary" />}

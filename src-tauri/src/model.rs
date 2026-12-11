@@ -2,7 +2,7 @@ pub use crate::preferences::{AppSettings, HealthOverride, ProxyOptions};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -10,8 +10,19 @@ pub struct Config {
     pub settings: AppSettings,
     #[serde(default = "default_caddy_admin")]
     pub caddy_admin: String,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_sorted_map")]
     pub projects: HashMap<String, Project>,
+}
+
+// Keep saved configuration, backups and exports stable across HashMap seeds.
+fn serialize_sorted_map<T: Serialize, S: serde::Serializer>(
+    values: &HashMap<String, T>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    values
+        .iter()
+        .collect::<BTreeMap<_, _>>()
+        .serialize(serializer)
 }
 
 fn default_caddy_admin() -> String {
@@ -44,7 +55,7 @@ pub struct Project {
     pub strip_prefix: bool,
     #[serde(default)]
     pub desc: String,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_sorted_map")]
     pub environments: HashMap<String, Environment>,
     #[serde(default)]
     pub current: String,

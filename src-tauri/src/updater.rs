@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn update_downloads_are_limited_to_this_repository_over_https() {
         require_update_url(
-            &"https://github.com/MosYCo/ProxySwitch/releases/download/v0.3.0/Moss.ProxySwitch.exe"
+            &"https://github.com/MosYCo/ProxySwitch/releases/download/v0.3.0/ProxySwitch.exe"
                 .parse()
                 .unwrap(),
         )

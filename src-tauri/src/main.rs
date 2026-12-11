@@ -274,6 +274,7 @@ fn main() {
             commands::set_project_enabled,
             commands::delete_project,
             commands::list_environments,
+            commands::get_environment,
             commands::create_environment,
             commands::update_environment,
             commands::delete_environment,

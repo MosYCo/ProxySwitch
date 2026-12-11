@@ -20,7 +20,7 @@
   ${EndIf}
   ${If} $0 != 0
     DetailPrint "$1"
-    Abort "Unable to stop the installed Caddy. Exit Moss ProxySwitch from its tray menu and retry."
+    Abort "Unable to stop the installed Caddy. Exit BackSwitch from its tray menu and retry."
   ${EndIf}
 !macroend
 

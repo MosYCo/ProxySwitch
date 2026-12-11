@@ -14,11 +14,24 @@
 | Linux DEB / RPM | 检查和提示新版本，通过发布页下载对应安装包后手动安装 |
 | 开发模式 / 网页示例 | 不检查、不下载安装更新 |
 
-更新保留本机项目、环境与偏好，安装前自动创建配置备份。首次加入更新功能以前的安装版需要手动安装一次新版本，之后才支持应用内更新。应用只跟随 GitHub 的最新正式 Release，不跟随草稿和预发布版本，也不会自动安装或降级。
+同一应用标识内的后续更新保留本机项目、环境与偏好，安装前自动创建配置备份；从 0.1.x 或 0.2.1 等旧标识版本升级到 0.2.2 时不适用，见下文「0.2.2 命名与数据目录变更」。首次加入更新功能以前的安装版需要手动安装一次新版本，之后才支持应用内更新。应用只跟随 GitHub 的最新正式 Release，不跟随草稿和预发布版本，也不会自动安装或降级。
 
 Windows EXE 覆盖安装时，安装程序先通过关闭应用提示结束旧实例，再停止同一安装目录中的 Caddy 并等待退出，之后才替换文件。其他目录下的外部 Caddy 不会因此停止。应用内安装也会等待托管 Caddy 的退出确认；停止失败或超时会中止安装并显示错误。若使用尚未包含此处理的旧安装包，请先从托盘菜单退出旧应用，再运行安装包；仅关闭主窗口可能只是隐藏到托盘。
 
 macOS 当前使用 ad hoc 签名，尚未配置 Developer ID 和 Apple 公证；应用内更新签名用于验证更新来源，不能代替系统代码签名。各平台实际安装、权限与重启过程仍需在对应系统进行发布验证。
+
+## 0.2.2 命名与数据目录变更
+
+从 0.2.2 起，产品与内部标识统一为 BackSwitch：应用标识为 `com.backswitch.desktop`，Rust 包与可执行文件名为 `backswitch`，Windows 自启注册表值为 `BackSwitch`。此变更不迁移旧版数据，升级前请先处理旧配置：
+
+1. 在旧版「设置 → 数据与备份」导出配置，或复制旧配置目录：
+   - Windows：`%APPDATA%\com.caddy-proxy-tools.desktop`
+   - macOS：`~/Library/Application Support/com.caddy-proxy-tools.desktop`
+   - Linux：`~/.config/com.caddy-proxy-tools.desktop`
+2. 安装 0.2.2 后，在新版本中导入配置，并在「启动与退出」重新选择是否开机自启。新版本的数据目录为 `com.backswitch.desktop`，位置与旧目录相同。
+3. 旧版本会保留自己的配置与 Windows 自启项；确认新版本工作正常后，可卸载旧版本并删除旧目录。
+
+应用内更新仍可下载并启动 0.2.2 安装程序，但安装器会将其视为新的应用标识：Windows 上可能与旧版本并存，macOS 会替换应用包，两者都不会把旧目录的数据带入新版本。
 
 ## 发布端配置
 
@@ -33,12 +46,12 @@ https://github.com/MosYCo/ProxySwitch/releases/latest/download/latest.json
 - `TAURI_SIGNING_PRIVATE_KEY`：Tauri 签名私钥的完整内容。
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：对应的私钥密码。
 
-首次配置可用 `pnpm tauri signer generate -w <安全目录>/proxyswitch.key` 生成密钥，将 `.pub` 文件中的完整公钥字符串写入 Tauri 配置，再将私钥及密码保存到仓库 Secrets。已配置的项目应复用同一密钥；丢失或随意替换私钥会导致已安装应用无法验证后续更新。请将私钥与密码分别备份到安全位置，保留公钥。
+首次配置可用 `pnpm tauri signer generate -w <安全目录>/backswitch.key` 生成密钥，将 `.pub` 文件中的完整公钥字符串写入 Tauri 配置，再将私钥及密码保存到仓库 Secrets。已配置的项目应复用同一密钥；丢失或随意替换私钥会导致已安装应用无法验证后续更新。请将私钥与密码分别备份到安全位置，保留公钥。
 
 本地打包时在当前 PowerShell 会话设置密钥，不要写入源码或命令日志：
 
 ```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw '<安全目录>\proxyswitch.key'
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw '<安全目录>\backswitch.key'
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content -Raw '<安全目录>\password.txt'
 pnpm tauri:build
 ```

@@ -5,8 +5,8 @@ import { isCurrentInstaller, tauriBuildArgs } from '../scripts/package-release.m
 import { buildTargets } from '../scripts/ci-metadata.mjs'
 
 const packageJson = { version: '2.1.0' }
-const cargo = '[package]\nname = "caddy-proxy-tools"\nversion = "2.1.0"\n\n[dependencies]\n'
-const lock = '[[package]]\nname = "caddy-proxy-tools"\nversion = "2.1.0"\n'
+const cargo = '[package]\nname = "backswitch"\nversion = "2.1.0"\n\n[dependencies]\n'
+const lock = '[[package]]\nname = "backswitch"\nversion = "2.1.0"\n'
 
 test('release commands request the application bundle required for signed macOS updates', () => {
   for (const target of buildTargets) {

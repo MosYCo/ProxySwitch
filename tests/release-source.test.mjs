@@ -8,9 +8,9 @@ import { verifyReleaseSource } from '../scripts/verify-release-source.mjs'
 
 function repository(t) {
   const temporary = realpathSync(tmpdir())
-  const cwd = mkdtempSync(join(temporary, 'proxyswitch-release-source-'))
+  const cwd = mkdtempSync(join(temporary, 'backswitch-release-source-'))
   assert.equal(dirname(cwd), temporary)
-  assert.ok(basename(cwd).startsWith('proxyswitch-release-source-'))
+  assert.ok(basename(cwd).startsWith('backswitch-release-source-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim()
   git('init', '--initial-branch=master')
