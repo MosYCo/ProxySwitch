@@ -8,7 +8,7 @@
 
 [下载 Windows 安装包](../../releases/latest) · [使用说明](docs/USAGE.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md)
 
-首次开源版本为 **v0.1.0**。
+首次开源版本为 **v0.1.0**。从 0.2.1 及更早版本升级到 0.2.2 时应用标识已改为 BackSwitch，旧配置不会自动迁移；请先阅读 [应用更新](docs/UPDATING.md) 中的「0.2.2 命名与数据目录变更」。
 
 ![项目总览](docs/screenshots/overview.png)
 
