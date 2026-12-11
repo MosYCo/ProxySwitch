@@ -4,9 +4,9 @@ import { nextVersion, planVersion } from '../scripts/prepare-version.mjs'
 
 const files = () => ({
   'package.json': '{\n  "version": "0.2.1",\n  "dependencies": {"example": "0.2.1"}\n}\n',
-  'src-tauri/tauri.conf.json': '{\n  "version": "0.2.1",\n  "productName": "Moss ProxySwitch"\n}\n',
-  'src-tauri/Cargo.toml': '[package]\nname = "caddy-proxy-tools"\nversion = "0.2.1"\n\n[dependencies]\nother = "0.2.1"\n',
-  'src-tauri/Cargo.lock': '[[package]]\nname = "other"\nversion = "0.2.1"\n\n[[package]]\nname = "caddy-proxy-tools"\nversion = "0.2.1"\n',
+  'src-tauri/tauri.conf.json': '{\n  "version": "0.2.1",\n  "productName": "BackSwitch"\n}\n',
+  'src-tauri/Cargo.toml': '[package]\nname = "backswitch"\nversion = "0.2.1"\n\n[dependencies]\nother = "0.2.1"\n',
+  'src-tauri/Cargo.lock': '[[package]]\nname = "other"\nversion = "0.2.1"\n\n[[package]]\nname = "backswitch"\nversion = "0.2.1"\n',
   'CHANGELOG.md': '# 更新日志\n\n## [未发布]\n\n### 修复\n\n- 修复代理环境切换。\n\n## [0.2.1] - 2026-10-22\n\n- 保留旧版本说明。\n',
 })
 

@@ -12,10 +12,10 @@
 
 ## 创建 GitHub 仓库
 
-创建公开的空仓库，名称建议 `moss-proxyswitch`，不要让 GitHub 自动创建另一份 README 或许可证。本地已有 GitLab 的 `origin`，可保留并新增远程：
+创建公开的空仓库，名称建议 `backswitch`，不要让 GitHub 自动创建另一份 README 或许可证。本地已有 GitLab 的 `origin`，可保留并新增远程：
 
 ```sh
-git remote add github https://github.com/YOUR_ACCOUNT/moss-proxyswitch.git
+git remote add github https://github.com/YOUR_ACCOUNT/backswitch.git
 git push -u github master
 ```
 
@@ -36,7 +36,7 @@ git push -u github master
 git fetch github
 git switch master
 git pull --ff-only github master
-git tag -a v0.1.0 -m "Moss ProxySwitch 0.1.0"
+git tag -a v0.1.0 -m "BackSwitch 0.1.0"
 git push github v0.1.0
 ```
 

@@ -61,7 +61,7 @@ async function main() {
   const token = credential(repository), root = `/repos/${repository}`
   const api = async (path, method = 'GET', body, optional = false) => {
     const response = await fetch(`https://api.github.com${path}`, {
-      method, headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'ProxySwitch-release', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      method, headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'BackSwitch-release', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000),
     })
     if (optional && response.status === 404) return null
@@ -149,7 +149,7 @@ async function main() {
       output = { tag, sha, created: false, message: '标签已存在，使用 status 查看结果，不重复触发' }
     } else {
       if ((await api(`${root}/branches/master`)).commit.sha !== sha) throw new Error('master 已变化')
-      const object = await api(`${root}/git/tags`, 'POST', { tag, message: `Moss ProxySwitch ${version}`, object: sha, type: 'commit' })
+      const object = await api(`${root}/git/tags`, 'POST', { tag, message: `BackSwitch ${version}`, object: sha, type: 'commit' })
       await api(`${root}/git/refs`, 'POST', { ref: `refs/tags/${tag}`, sha: object.sha })
       output = { tag, sha, created: true, message: '已创建标签，Release CI 将自动生成多平台安装包' }
     }

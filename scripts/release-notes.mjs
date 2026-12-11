@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-export function extractRelease(changelog, version, productName = 'Moss ProxySwitch') {
+export function extractRelease(changelog, version, productName = 'BackSwitch') {
   const headings = [...changelog.matchAll(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})\s*$/gm)]
   const matches = headings.filter((heading) => heading[1] === version)
   if (matches.length !== 1) throw new Error(`请在 CHANGELOG.md 中为 ${version} 添加唯一的「## [${version}] - YYYY-MM-DD」更新日志`)
@@ -22,7 +22,7 @@ export function validateVersions(packageJson, tauriJson, cargoToml, cargoLock) {
   const version = packageJson.version
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('发布版本须为 major.minor.patch 格式')
   const cargoVersion = cargoToml.match(/^\[package\]\s*\n(?:(?!\[)[\s\S])*?^version\s*=\s*"([^"]+)"/m)?.[1]
-  const lockVersion = cargoLock.match(/\[\[package\]\]\s*\r?\nname = "caddy-proxy-tools"\s*\r?\nversion = "([^"]+)"/)?.[1]
+  const lockVersion = cargoLock.match(/\[\[package\]\]\s*\r?\nname = "backswitch"\s*\r?\nversion = "([^"]+)"/)?.[1]
   if (tauriJson.version !== version || cargoVersion !== version || lockVersion !== version) throw new Error('package.json、tauri.conf.json、Cargo.toml、Cargo.lock 的应用版本必须一致')
   return version
 }

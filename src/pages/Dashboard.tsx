@@ -62,10 +62,10 @@ export function Dashboard() {
   })
   const [view, setView] = useState<WorkspaceView>("overview")
   const [sidebarOpen, setSidebarOpen] = useState(() => {
-    try { return localStorage.getItem("caddy-proxy-tools.sidebar-open") !== "false" } catch { return true }
+    try { return localStorage.getItem("backswitch.sidebar-open") !== "false" } catch { return true }
   })
   useEffect(() => {
-    try { localStorage.setItem("caddy-proxy-tools.sidebar-open", String(sidebarOpen)) } catch { /* Layout preferences are optional. */ }
+    try { localStorage.setItem("backswitch.sidebar-open", String(sidebarOpen)) } catch { /* Layout preferences are optional. */ }
   }, [sidebarOpen])
   const [logProject, setLogProject] = useState<string | null>(null)
   const [envQuery, setEnvQuery] = useState("")

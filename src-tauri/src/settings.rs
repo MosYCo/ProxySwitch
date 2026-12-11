@@ -162,7 +162,7 @@ pub async fn export_projects(
         .map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!(
-        "moss-proxyswitch-projects-{}-{}.json",
+        "backswitch-projects-{}-{}.json",
         chrono::Local::now().format("%Y%m%d-%H%M%S"),
         &uuid::Uuid::new_v4().to_string()[..8]
     ));
@@ -231,7 +231,6 @@ pub async fn restore_backup(
 fn set_launch_at_login(enabled: bool) -> anyhow::Result<()> {
     use std::os::windows::process::CommandExt;
     const KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    // Keep the legacy value so upgrades update or remove the existing startup entry.
     let mut command = std::process::Command::new("reg.exe");
     command.creation_flags(0x08000000);
     if enabled {
@@ -240,7 +239,7 @@ fn set_launch_at_login(enabled: bool) -> anyhow::Result<()> {
             "add",
             KEY,
             "/v",
-            "CaddyProxyTools",
+            "BackSwitch",
             "/t",
             "REG_SZ",
             "/d",
@@ -251,12 +250,12 @@ fn set_launch_at_login(enabled: bool) -> anyhow::Result<()> {
         // Deleting an already absent value is a successful disabled state.
         let present = std::process::Command::new("reg.exe")
             .creation_flags(0x08000000)
-            .args(["query", KEY, "/v", "CaddyProxyTools"])
+            .args(["query", KEY, "/v", "BackSwitch"])
             .output()?;
         if !present.status.success() {
             return Ok(());
         }
-        command.args(["delete", KEY, "/v", "CaddyProxyTools", "/f"]);
+        command.args(["delete", KEY, "/v", "BackSwitch", "/f"]);
     }
     let output = command.output()?;
     if !output.status.success() {

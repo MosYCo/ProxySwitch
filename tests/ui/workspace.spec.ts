@@ -158,7 +158,7 @@ test("主题菜单切换到暗色，官方通知跟随应用主题", async ({ pa
   await page.getByRole("button", { name: "切换主题", exact: true }).click()
   await page.getByRole("menuitem", { name: "暗黑", exact: true }).click()
   await expect(page.locator("html")).toHaveClass(/dark/)
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("caddy-proxy-tools.theme"))).toBe("dark")
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("backswitch.theme"))).toBe("dark")
   const foreground = await page.getByRole("heading", { name: "项目总览", exact: true }).evaluate(element => getComputedStyle(element).color)
   await expect(page.getByRole("button", { name: "配置项目 storefront", exact: true })).toHaveCSS("color", foreground)
   await page.getByRole("button", { name: "重启", exact: true }).click()
