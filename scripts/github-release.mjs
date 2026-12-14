@@ -18,7 +18,9 @@ export function mergeMethod(pr) {
 }
 
 export function assertChecks(run, jobs) {
-  const expected = ['plan', 'UI components and interactions', 'Checks passed', ...buildTargets.map(target => `Check (${target.id})`)]
+  // Pull request checks skip the slow Intel macOS runner; pushes and release tags cover every target.
+  const targets = run?.event === 'pull_request' ? buildTargets.filter(target => target.id !== 'macos-x64') : buildTargets
+  const expected = ['plan', 'UI components and interactions', 'Checks passed', ...targets.map(target => `Check (${target.id})`)]
   if (run?.status !== 'completed' || run.conclusion !== 'success' || expected.some(name => !jobs.some(job => job.name === name && job.status === 'completed' && job.conclusion === 'success'))) throw new Error('完整 CI 尚未成功，不能合并或创建发布标签')
 }
 
