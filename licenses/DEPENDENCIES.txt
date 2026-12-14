@@ -6508,10 +6508,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-Rust: chrono@0.4.45
+Rust: chrono@0.4.46
 Declared license: MIT OR Apache-2.0
 Authors: See upstream source copyright notices
-Source: https://crates.io/crates/chrono/0.4.45
+Source: https://crates.io/crates/chrono/0.4.46
 
 --- LICENSE.txt ---
 Rust-chrono is dual-licensed under The MIT License [1] and
@@ -44282,10 +44282,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-Rust: reqwest@0.13.4
+Rust: reqwest@0.13.5
 Declared license: MIT OR Apache-2.0
 Authors: Sean McArthur <sean@seanmonstar.com>
-Source: https://crates.io/crates/reqwest/0.13.4
+Source: https://crates.io/crates/reqwest/0.13.5
 
 --- LICENSE-APACHE ---
 Apache License
@@ -48731,10 +48731,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-Rust: serde@1.0.229
+Rust: serde@1.0.230
 Declared license: MIT OR Apache-2.0
 Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>
-Source: https://crates.io/crates/serde/1.0.229
+Source: https://crates.io/crates/serde/1.0.230
 
 --- LICENSE-APACHE ---
 Apache License
@@ -48940,10 +48940,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-Rust: serde_core@1.0.229
+Rust: serde_core@1.0.230
 Declared license: MIT OR Apache-2.0
 Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>
-Source: https://crates.io/crates/serde_core/1.0.229
+Source: https://crates.io/crates/serde_core/1.0.230
 
 --- LICENSE-APACHE ---
 Apache License
@@ -49149,10 +49149,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-Rust: serde_derive@1.0.229
+Rust: serde_derive@1.0.230
 Declared license: MIT OR Apache-2.0
 Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>
-Source: https://crates.io/crates/serde_derive/1.0.229
+Source: https://crates.io/crates/serde_derive/1.0.230
 
 --- LICENSE-APACHE ---
 Apache License
@@ -49567,10 +49567,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-Rust: serde_json@1.0.154
+Rust: serde_json@1.0.157
 Declared license: MIT OR Apache-2.0
 Authors: See upstream source copyright notices
-Source: https://crates.io/crates/serde_json/1.0.154
+Source: https://crates.io/crates/serde_json/1.0.157
 
 --- LICENSE-APACHE ---
 Apache License
