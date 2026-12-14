@@ -18,7 +18,7 @@
 2026-12-14 核查：`pnpm audit` 与 `pnpm audit --prod` 均未发现已知漏洞。
 
 - 此前记录的 GLib 0.18.5 告警（[GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)）已随 GLib 0.22.11 升级修复。
-- `braces 3.0.3`、`minimatch 9.x` 与 `glob 7.2.3` 告警随未使用的 ESLint 依赖移除而消失。
-- 剩余研发工具链（shadcn → ts-morph）中的 `minimatch` 已升级到 11.0.13，覆盖新的低危公告。
+- `minimatch 9.x` 与 `glob 7.2.3` 告警随未使用的 ESLint 依赖移除而消失；研发工具链（shadcn → ts-morph）中的 `minimatch` 已升级到 11.0.13，覆盖新的低危公告。
+- `braces 3.0.3` 仍经 shadcn → micromatch 引入，但其公告 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) 已于 2026-10-23 被官方撤回。
 
 依赖升级后应重新运行 `pnpm audit`，并在发布前复查。
