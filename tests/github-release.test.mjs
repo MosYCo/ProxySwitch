@@ -24,6 +24,17 @@ test('release tooling uses GitHub remotes without embedded credentials and prese
   assert.throws(() => mergeMethod({ head: { ref: 'codex/something' }, base: { ref: 'master' } }))
 })
 
+test('pull request checks skip the Intel macOS target until push and release', () => {
+  const pr = ready()
+  pr.run.event = 'pull_request'
+  pr.jobs = pr.jobs.filter(job => job.name !== 'Check (macos-x64)')
+  assert.doesNotThrow(() => check(pr))
+  const missingOther = ready()
+  missingOther.run.event = 'pull_request'
+  missingOther.jobs = missingOther.jobs.filter(job => job.name !== 'Check (linux-x64)')
+  assert.throws(() => check(missingOther))
+})
+
 test('protected release merge refuses stale reviews, changed branches, incomplete CI and unresolved discussions', () => {
   assert.doesNotThrow(() => check(ready()))
   const mutations = [

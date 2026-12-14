@@ -38,9 +38,13 @@ async function main() {
     return
   }
   const release = await prepareRelease(projectRoot, process.env.RELEASE_TAG || undefined)
-  const matrix = JSON.stringify({ include: buildTargets })
+  // Pull request checks skip the slow Intel macOS runner; pushes and release tags cover every target.
+  const targets = process.env.CHECKS_EVENT === 'pull_request'
+    ? buildTargets.filter((item) => item.id !== 'macos-x64')
+    : buildTargets
+  const matrix = JSON.stringify({ include: targets })
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\nmatrix=${matrix}\n`)
-  console.log(`Verified v${release.version}; build targets: ${buildTargets.map((item) => item.id).join(', ')}`)
+  console.log(`Verified v${release.version}; build targets: ${targets.map((item) => item.id).join(', ')}`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

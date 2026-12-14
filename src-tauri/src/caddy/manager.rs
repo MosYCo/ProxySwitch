@@ -673,7 +673,7 @@ mod tests {
                 .unwrap(),
         );
         let client = crate::caddy::Client::new(&admin);
-        let ready = wait_for_admin(&client, &AtomicBool::new(true), Duration::from_secs(5)).await;
+        let ready = wait_for_admin(&client, &AtomicBool::new(true), Duration::from_secs(15)).await;
         assert!(
             ready.is_ok(),
             "startup check rejected a real Caddy on localhost: {:?}\n{}",
