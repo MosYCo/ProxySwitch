@@ -12,7 +12,7 @@ BackSwitch 的公开版本从 `0.1.0` 开始。
 
 - 升级前端维护组依赖（@fontsource-variable/geist、lucide-react、radix-ui、@playwright/test、shadcn CLI）与 Cargo 维护组依赖（chrono、reqwest、serde、serde_json），刷新官方组件清单与许可证。
 - 移除未使用的 ESLint 与 @typescript-eslint 依赖，清理 minimatch 9.x、glob 7、braces 3.0.3 告警；将研发工具链的 minimatch 升级至 11.0.13，`pnpm audit` 无已知漏洞。
-- 将 actions/setup-node 升级至 7.2.0。
+- 将 actions/setup-node 升级至 7.2.0，并将 Windows 网络依赖 `windows-sys` 升级至 0.101.0。
 
 ## [0.2.3] - 2026-12-14
 
