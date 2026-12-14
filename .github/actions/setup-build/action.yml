@@ -7,10 +7,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version-file: .node-version
-    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        cache: pnpm
     - name: Install Linux system dependencies
       if: runner.os == 'Linux'
       shell: bash
@@ -33,5 +34,10 @@ runs:
       with:
         workspaces: src-tauri -> target
         key: ${{ inputs.target }}
+    - name: Cache verified Caddy sidecar
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: src-tauri/binaries
+        key: caddy-${{ runner.os }}-${{ inputs.target }}-${{ hashFiles('scripts/caddy-release.json') }}
     - shell: bash
       run: pnpm download-caddy

@@ -18,8 +18,16 @@ export function mergeMethod(pr) {
 }
 
 export function assertChecks(run, jobs) {
-  const expected = ['plan', 'UI components and interactions', 'Checks passed', ...buildTargets.map(target => `Check (${target.id})`)]
-  if (run?.status !== 'completed' || run.conclusion !== 'success' || expected.some(name => !jobs.some(job => job.name === name && job.status === 'completed' && job.conclusion === 'success'))) throw new Error('完整 CI 尚未成功，不能合并或创建发布标签')
+  const succeeded = (name) => jobs.some(job => job.name === name && job.status === 'completed' && job.conclusion === 'success')
+  if (run?.status !== 'completed' || run.conclusion !== 'success' || !succeeded('plan') || !succeeded('Checks passed')) throw new Error('完整 CI 尚未成功，不能合并或创建发布标签')
+  // Documentation-only pull requests intentionally skip the build matrix and UI job.
+  const ui = jobs.find(job => job.name === 'UI components and interactions')
+  const documentationOnly = ui?.status === 'completed' && ui.conclusion === 'skipped' && !jobs.some(job => job.name.startsWith('Check ('))
+  if (documentationOnly) return
+  // Pull request checks skip the slow Intel macOS runner; pushes and release tags cover every target.
+  const targets = run?.event === 'pull_request' ? buildTargets.filter(target => target.id !== 'macos-x64') : buildTargets
+  const expected = ['UI components and interactions', ...targets.map(target => `Check (${target.id})`)]
+  if (expected.some(name => !succeeded(name))) throw new Error('完整 CI 尚未成功，不能合并或创建发布标签')
 }
 
 export function assertMergeReady(snapshot, { head, base, repository }) {

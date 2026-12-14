@@ -24,6 +24,36 @@ test('release tooling uses GitHub remotes without embedded credentials and prese
   assert.throws(() => mergeMethod({ head: { ref: 'codex/something' }, base: { ref: 'master' } }))
 })
 
+test('documentation-only checks may skip the build matrix and UI job', () => {
+  const docs = ready()
+  docs.run.event = 'pull_request'
+  docs.jobs = [
+    { name: 'plan', status: 'completed', conclusion: 'success' },
+    { name: 'UI components and interactions', status: 'completed', conclusion: 'skipped' },
+    { name: 'Checks passed', status: 'completed', conclusion: 'success' },
+  ]
+  assert.doesNotThrow(() => check(docs))
+  const failed = ready()
+  failed.run.event = 'pull_request'
+  failed.jobs = [
+    { name: 'plan', status: 'completed', conclusion: 'success' },
+    { name: 'UI components and interactions', status: 'completed', conclusion: 'skipped' },
+    { name: 'Checks passed', status: 'completed', conclusion: 'failure' },
+  ]
+  assert.throws(() => check(failed))
+})
+
+test('pull request checks skip the Intel macOS target until push and release', () => {
+  const pr = ready()
+  pr.run.event = 'pull_request'
+  pr.jobs = pr.jobs.filter(job => job.name !== 'Check (macos-x64)')
+  assert.doesNotThrow(() => check(pr))
+  const missingOther = ready()
+  missingOther.run.event = 'pull_request'
+  missingOther.jobs = missingOther.jobs.filter(job => job.name !== 'Check (linux-x64)')
+  assert.throws(() => check(missingOther))
+})
+
 test('protected release merge refuses stale reviews, changed branches, incomplete CI and unresolved discussions', () => {
   assert.doesNotThrow(() => check(ready()))
   const mutations = [

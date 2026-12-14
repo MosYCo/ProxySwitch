@@ -15,8 +15,10 @@
 
 ## 已知上游依赖限制
 
-2026-12-11 核查：
+2026-12-14 核查：`pnpm audit` 与 `pnpm audit --prod` 均未发现已知漏洞。
 
-- 此前记录的 GLib 0.18.5 告警（[GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)）已随 GLib 0.22.11 升级修复，Linux 构建与界面运行由 CI 验证。
-- 开发工具通过 `fast-glob` / `micromatch` 引入的 `braces 3.0.3` 仍命中 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm)；审计标注修复版本为 `>=3.0.4`，但 npm registry 仍无该版本，继续保留告警。避免让开发工具解析来源不可信的 glob 模式。
-- `@typescript-eslint/typescript-estree` 依赖 `minimatch ^9.0.4`，`minimatch 9.x` 仍命中 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) 与 [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)；ESLint 8 依赖链中的 `glob 7.2.3` 命中 [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)。两者的修复版本分别为 11.0.8 与 14.0.6，需随上游或 ESLint 9 迁移处理；它们仅用于研发工具，不随应用产物打包。
+- 此前记录的 GLib 0.18.5 告警（[GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)）已随 GLib 0.22.11 升级修复。
+- `minimatch 9.x` 与 `glob 7.2.3` 告警随未使用的 ESLint 依赖移除而消失；研发工具链（shadcn → ts-morph）中的 `minimatch` 已升级到 11.0.13，覆盖新的低危公告。
+- `braces 3.0.3` 仍经 shadcn → micromatch 引入，但其公告 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) 已于 2026-10-23 被官方撤回。
+
+依赖升级后应重新运行 `pnpm audit`，并在发布前复查。
