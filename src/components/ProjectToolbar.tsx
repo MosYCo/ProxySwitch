@@ -8,11 +8,12 @@ import { Switch } from "@/components/ui/switch"
 import { CopyButton } from "@/components/CopyButton"
 import type { Project } from "@/api"
 import { projectEntryUrl } from "@/lib/projectRouting"
-import { getProjectState, projectStateLabels } from "@/lib/projectState"
+import { projectStateLabels, type ProjectState } from "@/lib/projectState"
 import { cn } from "@/lib/utils"
 
 interface ProjectToolbarProps {
   project: Project
+  state: ProjectState
   onEditProject: () => void
   onViewRequests: () => void
   onRestartProxy: () => void
@@ -29,9 +30,8 @@ interface ProjectToolbarProps {
   disabled?: boolean
 }
 
-export function ProjectToolbar({ project, onEditProject, onViewRequests, onRestartProxy, restartingProxy = false, isCaddyActive, statusKnown, canStartCaddy, startingCaddy, onStartCaddy, onAddEnvironment, onChooseEnvironment, onEnabledChange, changingEnabled = false, disabled = false }: ProjectToolbarProps) {
+export function ProjectToolbar({ project, state, onEditProject, onViewRequests, onRestartProxy, restartingProxy = false, isCaddyActive, statusKnown, canStartCaddy, startingCaddy, onStartCaddy, onAddEnvironment, onChooseEnvironment, onEnabledChange, changingEnabled = false, disabled = false }: ProjectToolbarProps) {
   const activeEnvironment = project.environments?.[project.current]
-  const state = getProjectState(project, isCaddyActive, statusKnown)
   const running = state === "running"
   const statusText = projectStateLabels[state]
   const busy = disabled || changingEnabled || restartingProxy
@@ -40,6 +40,9 @@ export function ProjectToolbar({ project, onEditProject, onViewRequests, onResta
     : !isCaddyActive ? "Caddy 引擎已停止。启动后，已启用的项目才会接收请求。"
     : state === "disabled" ? "此项目已停用，不会转发请求或检查后端。环境配置会保留。"
     : state === "unconfigured" ? hasEnvironments ? "还没有选择转发目标，请从下方选择一个环境。" : "先添加一个后端环境，即可开始使用这个代理入口。"
+    : state === "unmatched" ? "管理接口在线，但没有与此项目当前配置一致的转发路由。可点击「重载配置」写入，外部实例需逐次确认。"
+    : state === "unknown" ? "无法读取管理接口的当前配置，转发状态未确认。请检查管理地址和服务状态。"
+    : state === "unconfirmed" ? "正在等待最新的路由确认结果，完成前不会显示为正在转发。"
     : null
 
   return (

@@ -2,13 +2,14 @@ use anyhow::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager as _};
+use tauri::{Emitter, Manager as _};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 use crate::events;
 use crate::logger::Logger;
 use crate::model::{Config, LogLevel};
+use crate::AppHandle;
 use serde_json::Value;
 
 pub struct CaddyProcess {

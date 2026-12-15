@@ -1,4 +1,10 @@
 import { invoke } from "@tauri-apps/api/core"
+import { runExternalWrite } from "@/lib/externalWrite"
+
+// Runtime writes may require one-off consent when the admin endpoint belongs to
+// an external Caddy. Local-only preferences do not pass through this helper.
+const mutate = <T>(command: string, args: Record<string, unknown> = {}) =>
+  runExternalWrite((token) => invoke<T>(command, token ? { ...args, externalWriteToken: token } : args))
 import type {
   Project,
   ProjectActivation,
@@ -20,15 +26,15 @@ export const projectApi = {
   get: (name: string) => invoke<Project>("get_project", { name }),
 
   create: (project: Omit<Project, "current"> & { current?: string }) =>
-    invoke<Project>("create_project", { project }),
+    mutate<Project>("create_project", { project }),
 
   update: (name: string, project: Partial<Project>) =>
-    invoke<Project>("update_project", { name, project }),
+    mutate<Project>("update_project", { name, project }),
 
-  delete: (name: string) => invoke<void>("delete_project", { name }),
+  delete: (name: string) => mutate<void>("delete_project", { name }),
 
   setEnabled: (name: string, enabled: boolean) =>
-    invoke<ProjectActivation>("set_project_enabled", { name, enabled }),
+    mutate<ProjectActivation>("set_project_enabled", { name, enabled }),
 }
 
 // Environment API
@@ -40,21 +46,21 @@ export const envApi = {
     invoke<Environment>("get_environment", { project: projectName, name: envName }),
 
   create: (projectName: string, envName: string, env: Environment) =>
-    invoke<void>("create_environment", { project: projectName, name: envName, env }),
+    mutate<void>("create_environment", { project: projectName, name: envName, env }),
 
   update: (projectName: string, envName: string, env: Partial<Environment>) =>
-    invoke<void>("update_environment", { project: projectName, name: envName, env }),
+    mutate<void>("update_environment", { project: projectName, name: envName, env }),
 
   delete: (projectName: string, envName: string) =>
-    invoke<void>("delete_environment", { project: projectName, name: envName }),
+    mutate<void>("delete_environment", { project: projectName, name: envName }),
 }
 
 // Proxy API
 export const proxyApi = {
   switchEnv: (projectName: string, envName: string) =>
-    invoke<void>("switch_environment", { project: projectName, environment: envName }),
+    mutate<void>("switch_environment", { project: projectName, environment: envName }),
 
-  restart: () => invoke<void>("restart_proxy"),
+  restart: () => mutate<void>("restart_proxy"),
 
   status: () => invoke<ProjectStatus[]>("get_proxy_status"),
 
@@ -84,13 +90,13 @@ export const logApi = {
 
 export const settingsApi = {
   get: () => invoke<SettingsView>("get_app_settings"),
-  update: (admin: string, settings: AppSettings) => invoke<boolean>("update_app_settings", { admin, settings }),
+  update: (admin: string, settings: AppSettings) => mutate<boolean>("update_app_settings", { admin, settings }),
   previewImport: (data: string) => invoke<ImportPreview>("preview_import", { data }),
-  importProjects: (data: string, replaceAll: boolean) => invoke<void>("import_projects", { data, replaceAll }),
+  importProjects: (data: string, replaceAll: boolean) => mutate<void>("import_projects", { data, replaceAll }),
   exportProjects: (project: string | null) => invoke<string>("export_projects", { project }),
   backups: () => invoke<BackupInfo[]>("list_backups"),
   createBackup: () => invoke<string>("create_backup"),
-  restoreBackup: (id: string, includeSettings: boolean) => invoke<void>("restore_backup", { id, includeSettings }),
+  restoreBackup: (id: string, includeSettings: boolean) => mutate<void>("restore_backup", { id, includeSettings }),
 }
 
 // Caddy API
@@ -100,7 +106,7 @@ export const caddyApi = {
   getSettings: () => invoke<CaddySettings>("get_caddy_settings"),
 
   updateSettings: (admin: string) =>
-    invoke<CaddySettings>("update_caddy_settings", { admin }),
+    mutate<CaddySettings>("update_caddy_settings", { admin }),
 
   start: () => invoke<void>("start_caddy"),
 

@@ -17,17 +17,55 @@ export function mergeMethod(pr) {
   throw new Error('仅支持 codex/* → develop 和 develop → master，不自动合并其他分支组合')
 }
 
-export function assertChecks(run, jobs) {
-  const succeeded = (name) => jobs.some(job => job.name === name && job.status === 'completed' && job.conclusion === 'success')
-  if (run?.status !== 'completed' || run.conclusion !== 'success' || !succeeded('plan') || !succeeded('Checks passed')) throw new Error('完整 CI 尚未成功，不能合并或创建发布标签')
-  // Documentation-only pull requests intentionally skip the build matrix and UI job.
-  const ui = jobs.find(job => job.name === 'UI components and interactions')
-  const documentationOnly = ui?.status === 'completed' && ui.conclusion === 'skipped' && !jobs.some(job => job.name.startsWith('Check ('))
-  if (documentationOnly) return
-  // Pull request checks skip the slow Intel macOS runner; pushes and release tags cover every target.
-  const targets = run?.event === 'pull_request' ? buildTargets.filter(target => target.id !== 'macos-x64') : buildTargets
-  const expected = ['UI components and interactions', ...targets.map(target => `Check (${target.id})`)]
-  if (expected.some(name => !succeeded(name))) throw new Error('完整 CI 尚未成功，不能合并或创建发布标签')
+const uiJob = 'UI components and interactions'
+const skippedMatrix = 'Check (${{ matrix.id }})'
+const documentationPath = path => typeof path === 'string' && (path.startsWith('docs/') || path.endsWith('.md') || path === 'LICENSE')
+// A rename keeps its source path in the classification. An incomplete rename
+// record is not evidence that the change stayed inside documentation.
+const documentationFile = file => {
+  if (!documentationPath(file.filename)) return false
+  const previous = file.previous_filename
+  // Any declared source path participates in classification, even if the API
+  // omitted the status; a rename additionally requires a complete source path.
+  if (previous !== undefined && previous !== null) {
+    if (typeof previous !== 'string' || previous.length === 0 || !documentationPath(previous)) return false
+  }
+  if (file.status === 'renamed' && typeof previous !== 'string') return false
+  return true
+}
+
+function documentationOnly(run, pr, files) {
+  if (run.event !== 'pull_request' || !pr || run.head_sha !== pr.head.sha) return false
+  // A run whose head repository contradicts the PR source cannot vouch for it.
+  const source = run.head_repository?.full_name
+  if (source && pr.head.repo?.full_name && source !== pr.head.repo.full_name) return false
+  // GitHub sometimes omits the PR association. Use the same branch fallback as inspect.
+  const linked = run.pull_requests?.length
+    ? run.pull_requests.some(pull => pull.number === pr.number)
+    : run.head_branch === pr.head.ref && run.repository?.full_name === pr.head.repo?.full_name
+  return linked && Array.isArray(files) && files.length > 0 && files.length === pr.changed_files
+    && new Set(files.map(file => file.filename)).size === files.length
+    && files.every(documentationFile)
+}
+
+export function assertChecks(run, jobs, { pr, files } = {}) {
+  const failure = new Error('完整 CI 尚未成功，不能合并或创建发布标签')
+  if (run?.status !== 'completed' || run.conclusion !== 'success') throw failure
+  const skip = jobs.some(job => job.name === uiJob && job.conclusion === 'skipped') && documentationOnly(run, pr, files)
+  const required = new Map([['plan', 'success'], ['Checks passed', 'success'], [uiJob, skip ? 'skipped' : 'success']])
+  if (skip) {
+    // Actions can omit the matrix entirely or emit its literal, unexpanded job name.
+    if (jobs.some(job => job.name === skippedMatrix)) required.set(skippedMatrix, 'skipped')
+  } else {
+    for (const { id } of buildTargets) {
+      if (run.event !== 'pull_request' || id !== 'macos-x64') required.set(`Check (${id})`, 'success')
+    }
+  }
+  for (const job of jobs) {
+    if (!required.has(job.name) || job.status !== 'completed' || job.conclusion !== required.get(job.name)) throw failure
+    required.delete(job.name)
+  }
+  if (required.size) throw failure
 }
 
 export function assertMergeReady(snapshot, { head, base, repository }) {
@@ -36,7 +74,8 @@ export function assertMergeReady(snapshot, { head, base, repository }) {
   mergeMethod(pr)
   if (pr.state !== 'open' || pr.draft || pr.head.repo?.full_name !== repository || pr.head.sha !== head || pr.base.sha !== base || target.commit.sha !== base) throw new Error('PR 或目标分支已变化，请重新审查')
   if (pr.mergeable !== true || pr.mergeable_state !== 'clean') throw new Error(`PR 尚不满足分支保护：${pr.mergeable_state}`)
-  assertChecks(run, jobs)
+  if (run?.event !== 'pull_request' || run.head_sha !== head) throw new Error('CI 与已审查的 PR 提交不一致')
+  assertChecks(run, jobs, snapshot)
   if (statuses.statuses.length && statuses.state !== 'success') throw new Error('存在未通过的提交状态')
   const latest = new Map()
   for (const review of reviews) if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) latest.set(review.user.login, review.state)
@@ -94,7 +133,14 @@ async function main() {
     const matchesHead = item => item.head_sha === pr.head.sha && item.head_branch === pr.head.ref && item.repository.full_name === repository
     const run = runs.find(item => matchesHead(item) && item.pull_requests.some(pull => pull.number === number))
       ?? runs.find(item => matchesHead(item) && item.pull_requests.length === 0)
-    return { pr, run, jobs: await jobsAt(run), statuses, reviews, target, threads: graph.data?.repository?.pullRequest?.reviewThreads }
+    const jobs = await jobsAt(run), files = []
+    // The pull files API is paginated and capped at 3,000. Never infer a skip from a partial list.
+    if (jobs.some(job => job.name === uiJob && job.conclusion === 'skipped') && pr.changed_files <= 3000) {
+      for (let page = 1; page <= Math.ceil(pr.changed_files / 100); page++) {
+        files.push(...await api(`${root}/pulls/${number}/files?per_page=100&page=${page}`))
+      }
+    }
+    return { pr, run, jobs, files, statuses, reviews, target, threads: graph.data?.repository?.pullRequest?.reviewThreads }
   }
   const summary = snapshot => ({ number: snapshot.pr.number, url: snapshot.pr.html_url, state: snapshot.pr.state, merged: snapshot.pr.merged, head: snapshot.pr.head.sha, base: snapshot.pr.base.sha, mergeable: snapshot.pr.mergeable_state, run: snapshot.run && { id: snapshot.run.id, status: snapshot.run.status, conclusion: snapshot.run.conclusion, url: snapshot.run.html_url }, jobs: snapshot.jobs.map(job => ({ name: job.name, status: job.status, conclusion: job.conclusion, active: job.steps?.filter(step => step.status === 'in_progress' || step.conclusion === 'failure').map(step => step.name) })) })
   let output

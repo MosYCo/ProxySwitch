@@ -1,12 +1,13 @@
 use crate::events;
 use crate::model::{LogClearResult, LogEntry, LogLevel, LogSource};
 use crate::preferences::LogSettings;
+use crate::AppHandle;
 use chrono::Utc;
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
-use tauri::{AppHandle, Emitter};
+use tauri::Emitter;
 
 pub struct Logger {
     entries: Mutex<LogBuffer>,

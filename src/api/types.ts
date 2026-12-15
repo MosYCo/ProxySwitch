@@ -36,6 +36,10 @@ export interface ProjectStatus {
   enabled: boolean
   current_env: string
   backend_addr: string
+  route_path?: string | null
+  strip_prefix?: boolean
+  rewrite_prefix?: string | null
+  route_status: "matched" | "unmatched" | "unknown"
 }
 
 export interface HealthStatus {

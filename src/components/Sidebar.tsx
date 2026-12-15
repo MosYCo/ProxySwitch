@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Box, Download, LayoutDashboard, Loader2, PanelLeftClose, PanelLeftOpen, Play, Plus, RotateCw, Search, Settings2, Square, Terminal, X } from "lucide-react"
-import type { Project } from "@/api"
+import type { Project, ProjectStatus } from "@/api"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
@@ -17,6 +17,7 @@ export type WorkspaceView = "overview" | "project" | "logs"
 
 interface SidebarProps {
   projects: Project[]
+  statuses: ProjectStatus[] | null
   selectedProject: string | null
   view: WorkspaceView
   onViewChange: (view: WorkspaceView) => void
@@ -33,7 +34,7 @@ interface SidebarProps {
   onCaddyAction: (action: "start" | "stop" | "restart") => void
 }
 
-export function AppSidebar({ projects, selectedProject, view, onViewChange, onSelectProject, onAddProject, onSettings, onUpdates, updateAvailable, isCaddyActive, canManageCaddy, caddyManaged, statusKnown, caddyAction, onCaddyAction }: SidebarProps) {
+export function AppSidebar({ projects, statuses, selectedProject, view, onViewChange, onSelectProject, onAddProject, onSettings, onUpdates, updateAvailable, isCaddyActive, canManageCaddy, caddyManaged, statusKnown, caddyAction, onCaddyAction }: SidebarProps) {
   const { isMobile, state, setOpenMobile, toggleSidebar } = useSidebar()
   const collapsed = !isMobile && state === "collapsed"
   const [query, setQuery] = useState("")
@@ -75,7 +76,7 @@ export function AppSidebar({ projects, selectedProject, view, onViewChange, onSe
           </InputGroup>}
           <SidebarMenu aria-label="项目列表">
             {visibleProjects.map(project => {
-              const state = getProjectState(project, isCaddyActive, statusKnown)
+              const state = getProjectState(project, isCaddyActive, statusKnown, statuses?.find(status => status.name === project.name))
               const active = view === "project" && selectedProject === project.name
               return <SidebarMenuItem key={project.name}><SidebarMenuButton size={collapsed ? "default" : "lg"} tooltip={`${project.name} · ${projectStateLabels[state]}`} isActive={active} aria-label={`配置项目 ${project.name}`} aria-current={active ? "page" : undefined} onClick={() => navigate(() => onSelectProject(project.name))}>
                 <EntityIcon value={project.icon} className="size-4" />

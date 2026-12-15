@@ -39,7 +39,7 @@ window.__TAURI_INTERNALS__={transformCallback:()=>++eventId,unregisterCallback()
   if(command==='get_app_settings')return {admin:'localhost:2019',settings:structuredClone(defaultSettings),autostart_supported:true,backup_dir:'示例数据 / backups'};
   if(command==='get_updater_status')return {current_version:'0.2.0',check_supported:false,install_supported:false,reason:'示例预览不检查或安装更新，请使用正式安装版。'};
   if(command==='get_logs')return structuredClone(logs);
-  if(command==='get_proxy_status')return projects.map(p=>({name:p.name,listen:p.listen,enabled:p.enabled,current_env:p.current,backend_addr:p.environments[p.current].addr}));
+  if(command==='get_proxy_status')return projects.map(p=>{const routePath=p.route_prefix??(p.path_prefix?`/${p.name}`:null);return {name:p.name,listen:p.listen,enabled:p.enabled,current_env:p.current,backend_addr:p.environments[p.current].addr,route_path:routePath,strip_prefix:routePath!==null&&!!(p.strip_prefix||p.rewrite_prefix),rewrite_prefix:p.rewrite_prefix??null,route_status:p.enabled?'matched':'unmatched'};})
   if(command==='list_backups')return [];
   throw new Error('示例预览不执行配置修改或系统操作');
 }};

@@ -1,5 +1,5 @@
 import { inputBehavior } from "@/lib/inputBehavior"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { Activity, Layers, Plus, Search, X } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -33,6 +33,8 @@ import { useCaddyStatus } from "@/hooks/useCaddyStatus"
 import { useDialogs } from "@/hooks/useDialogs"
 import { proxyApi } from "@/api"
 import { hasProxyRoute } from "@/lib/projectRouting"
+import { getProjectState } from "@/lib/projectState"
+import { ExternalWriteDialog } from "@/components/dialogs/ExternalWriteDialog"
 import { appEvents } from "@/lib/appEvents"
 import type { Project, Environment } from "@/api"
 
@@ -82,16 +84,22 @@ export function Dashboard() {
 
   const {
     caddyStatus,
+    proxyStatuses,
     isCaddyActive,
     canManageCaddy,
     startCaddy,
     stopCaddy,
     restartCaddy,
+    invalidateRoutes,
     refresh: refreshCaddyStatus,
   } = useCaddyStatus(() => {
     refresh()
     refreshHealth()
   })
+  const refreshRoutes = useCallback(() => {
+    invalidateRoutes()
+    return refreshCaddyStatus()
+  }, [invalidateRoutes, refreshCaddyStatus])
 
   const {
     projectDialogOpen,
@@ -112,15 +120,17 @@ export function Dashboard() {
     const unsubSwitch = on(appEvents.environmentSwitched, () => {
       refresh()
       refreshHealth()
+      refreshRoutes()
     })
     const unsubRestart = on(appEvents.proxyRestarted, () => {
       refresh()
+      refreshRoutes()
     })
     const unsubHealth = on(appEvents.healthUpdated, () => {
       refreshHealth()
     })
-    const unsubConfig = on(appEvents.configChanged, () => { refresh(); refreshHealth(); refreshSettings() })
-    const unsubCaddy = on(appEvents.caddyStatusChanged, () => { refreshCaddyStatus() })
+    const unsubConfig = on(appEvents.configChanged, () => { refresh(); refreshHealth(); refreshSettings(); refreshRoutes() })
+    const unsubCaddy = on(appEvents.caddyStatusChanged, () => { refreshRoutes() })
 
     return () => {
       unsubSwitch()
@@ -129,11 +139,11 @@ export function Dashboard() {
       unsubConfig()
       unsubCaddy()
     }
-  }, [on, refresh, refreshHealth, refreshCaddyStatus, refreshSettings])
+  }, [on, refresh, refreshHealth, refreshRoutes, refreshSettings])
 
   useEffect(() => {
-    if (isConnected) { refresh(); refreshHealth() }
-  }, [isConnected, refresh, refreshHealth])
+    if (isConnected) { refresh(); refreshHealth(); refreshRoutes() }
+  }, [isConnected, refresh, refreshHealth, refreshRoutes])
 
   // 设置默认项目
   useEffect(() => {
@@ -182,7 +192,13 @@ export function Dashboard() {
   const checkedEnvs = checkedTargets.length
   const testedEnvs = checkedTargets.filter(([project, name]) => healthStatuses[project]?.[name] !== undefined).length
   const healthyEnvs = checkedTargets.filter(([project, name]) => healthStatuses[project]?.[name]?.healthy).length
-  const totalPorts = projects.filter(hasProxyRoute).map((p) => p.listen)
+  const configuredPorts = projects.filter(hasProxyRoute).map((p) => p.listen)
+  const statusKnown = caddyStatus !== null
+  const projectStatus = (project: Project) => proxyStatuses?.find((status) => status.name === project.name)
+  const projectState = (project: Project) => getProjectState(project, isCaddyActive, statusKnown, projectStatus(project))
+  // Only a route confirmed against the live admin configuration counts as a port
+  // that is currently being forwarded, not merely a configured project.
+  const activePorts = projects.filter((project) => projectState(project) === "running").map((p) => p.listen)
 
   const handleViewChange = (nextView: WorkspaceView) => {
     if (nextView === "logs") setLogProject(null)
@@ -205,7 +221,9 @@ export function Dashboard() {
     if (selectedProject) {
       try {
         setSwitchingEnv({ project: selectedProject, environment: envName })
+        invalidateRoutes()
         await switchEnvironment(selectedProject, envName)
+        await refreshRoutes()
       } finally {
         setSwitchingEnv(null)
       }
@@ -215,7 +233,8 @@ export function Dashboard() {
   const handleRefresh = async () => {
     try {
       setRefreshing(true)
-      await Promise.all([refresh(), checkHealth(), refreshCaddyStatus()])
+      invalidateRoutes()
+      await Promise.all([refresh(), checkHealth(), refreshRoutes()])
     } finally {
       setRefreshing(false)
     }
@@ -241,9 +260,10 @@ export function Dashboard() {
   const handleRestartProxy = async () => {
     try {
       setRestartingProxy(true)
+      invalidateRoutes()
       await proxyApi.restart()
-      await refresh()
-      toast({ title: "配置已重载", description: "代理配置已更新", variant: "success" })
+      await Promise.all([refresh(), refreshRoutes()])
+      toast({ title: "已提交重载", description: "正在重新核实管理接口中的转发路由", variant: "success" })
     } catch (err) {
       toast({ title: "重载失败", description: err instanceof Error ? err.message : String(err), variant: "destructive" })
     } finally {
@@ -255,8 +275,10 @@ export function Dashboard() {
     if (!selectedProject) return
     const name = selectedProject
     setChangingProject(name)
+    invalidateRoutes()
     try {
       await setProjectEnabled(name, enabled)
+      await refreshRoutes()
     } finally {
       setChangingProject(null)
     }
@@ -318,6 +340,7 @@ export function Dashboard() {
     <TooltipProvider delayDuration={200}><SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen} className="bg-background">
       <AppSidebar
         projects={projects}
+        statuses={proxyStatuses}
         selectedProject={selectedProject}
         view={view}
         onViewChange={handleViewChange}
@@ -363,17 +386,19 @@ export function Dashboard() {
               checkedEnvCount={checkedEnvs}
               testedEnvCount={testedEnvs}
               healthyCount={healthyEnvs}
-              ports={totalPorts}
+              ports={activePorts}
+              configuredPorts={configuredPorts}
               isCaddyActive={isCaddyActive}
-              statusKnown={caddyStatus !== null}
+              statusKnown={statusKnown}
             />}
-            {!loading && projects.length > 0 && <ProjectOverview projects={projects} isCaddyActive={isCaddyActive} statusKnown={caddyStatus !== null} onOpenProject={handleOpenProject} onViewRequests={handleProjectRequests} />}
+            {!loading && projects.length > 0 && <ProjectOverview projects={projects} statuses={proxyStatuses} isCaddyActive={isCaddyActive} statusKnown={statusKnown} onOpenProject={handleOpenProject} onViewRequests={handleProjectRequests} />}
             {!loading && projects.length === 0 && <EmptyState onAdd={openAddProject} />}
           </div>}
 
           {view === "project" && currentProject && <div className="page-enter flex flex-col gap-6">
             <ProjectToolbar
               project={currentProject}
+              state={projectState(currentProject)}
               onEditProject={handleEditProject}
               onViewRequests={() => handleProjectRequests(currentProject.name)}
               onRestartProxy={handleRestartProxy}
@@ -400,7 +425,7 @@ export function Dashboard() {
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 id="environments-heading" tabIndex={-1} className="flex scroll-mt-24 items-center gap-2 text-[15px] font-semibold">后端环境<span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium text-muted-foreground">{environments.length}</span></h2>
-                    <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{caddyStatus === null ? "正在确认引擎状态。" : !isCaddyActive ? "添加、编辑或切换环境前，请先启动 Caddy 引擎。" : currentProject.enabled ? "当前选择置顶，切换后立即更新此项目的转发目标。" : "项目已停用，选择环境后需启用项目才会转发请求。"}</p>
+                    <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{caddyStatus === null ? "正在确认引擎状态。" : !isCaddyActive ? "添加、编辑或切换环境前，请先启动 Caddy 引擎。" : currentProject.enabled ? "当前选择置顶；切换后会重新核实管理接口中的实际路由，确认前不显示为当前转发。" : "项目已停用，选择环境后需启用项目才会转发请求。"}</p>
                   </div>
                   <div className="flex w-full items-center gap-2 sm:w-auto">
                     <InputGroup className="min-w-0 flex-1 sm:w-[190px]">
@@ -430,8 +455,9 @@ export function Dashboard() {
                         environment={env}
                         isActive={currentProject.current === envName}
                         projectEnabled={currentProject.enabled}
+                        state={projectState(currentProject)}
                         isCaddyActive={isCaddyActive}
-                        statusKnown={caddyStatus !== null}
+                        statusKnown={statusKnown}
                         healthStatus={currentProject.enabled ? projectHealth?.[envName] : undefined}
                         healthCheckEnabled={healthCheckEnabled(settings, currentProject, envName, env)}
                         onSwitch={() => handleSwitch(envName)}
@@ -490,13 +516,14 @@ export function Dashboard() {
         open={caddySettingsOpen}
         onOpenChange={setCaddySettingsOpen}
         onSaved={() => {
-          refreshCaddyStatus()
+          refreshRoutes()
           refresh()
           refreshSettings()
           refreshHealth()
         }}
       />
       <UpdateDialog updater={updater} editing={projectDialogOpen || envDialogOpen || caddySettingsOpen} />
+      <ExternalWriteDialog />
     </SidebarProvider></TooltipProvider>
   )
 }
