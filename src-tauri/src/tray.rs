@@ -384,9 +384,15 @@ fn activate(app: &AppHandle, target: TrayTarget) {
             Ok(_) => {}
             // The menu was built for a state that changed before the click was
             // handled; hand the operation to the window instead of guessing.
-            Err(message)
-                if message.contains("PROTECTED_SWITCH:") || message.contains("EXTERNAL_WRITE:") =>
-            {
+            Err(message) if message.contains("EXTERNAL_WRITE:") => {
+                // A direct tray attempt may have prepared an external write
+                // confirmation before noticing the instance changed. Release it
+                // so the window starts from a fresh preview instead of being
+                // rejected for reusing a pending confirmation.
+                cancel_external_write(&state, &message).await;
+                request_confirmation(&app, &target);
+            }
+            Err(message) if message.contains("PROTECTED_SWITCH:") => {
                 request_confirmation(&app, &target);
             }
             Err(message) => {
@@ -412,6 +418,24 @@ async fn current_engine(state: &AppState) -> EngineState {
     let managed = state.caddy_manager.read().await.is_running();
     let reachable = state.caddy_client.health_check().await.is_ok();
     EngineState::from_status(managed, reachable)
+}
+
+fn external_write_token(message: &str) -> Option<String> {
+    let marker = "EXTERNAL_WRITE:";
+    let json = message.split_once(marker)?.1;
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value.get("token")?.as_str().map(str::to_string)
+}
+
+async fn cancel_external_write(state: &AppState, message: &str) {
+    let Some(token) = external_write_token(message) else {
+        return;
+    };
+    if let Err(error) = crate::configuration::resolve(state, token, false).await {
+        state
+            .logger
+            .warn("proxy", &format!("取消托盘外部写入确认失败: {:#}", error));
+    }
 }
 
 fn request_confirmation(app: &AppHandle, target: &TrayTarget) {
@@ -561,6 +585,20 @@ mod tests {
         assert!(rollback.protected);
         // Current environments are checked and cannot be clicked again.
         assert_eq!(state.generation, 3);
+    }
+
+    #[test]
+    fn tray_cancels_an_external_preview_it_cannot_confirm() {
+        let message = format!(
+            "需要确认外部写入: EXTERNAL_WRITE:{}",
+            serde_json::json!({"token": "pending-token", "operation": "切换环境"})
+        );
+        assert_eq!(
+            external_write_token(&message).as_deref(),
+            Some("pending-token")
+        );
+        assert!(external_write_token("PROTECTED_SWITCH:{}").is_none());
+        assert!(external_write_token("EXTERNAL_WRITE:not json").is_none());
     }
 
     #[test]
