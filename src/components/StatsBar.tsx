@@ -10,18 +10,20 @@ interface StatsBarProps {
   testedEnvCount: number
   healthyCount: number
   ports: string[]
+  configuredPorts: string[]
   isCaddyActive: boolean
   statusKnown: boolean
 }
 
-export function StatsBar({ projectCount, enabledProjectCount, envCount, checkedEnvCount, testedEnvCount, healthyCount, ports, isCaddyActive, statusKnown }: StatsBarProps) {
+export function StatsBar({ projectCount, enabledProjectCount, envCount, checkedEnvCount, testedEnvCount, healthyCount, ports, configuredPorts, isCaddyActive, statusKnown }: StatsBarProps) {
   const uniquePorts = [...new Set(ports)]
+  const configured = [...new Set(configuredPorts)]
   const pendingChecks = checkedEnvCount - testedEnvCount
   const items = [
     { label: "代理项目", value: projectCount, hint: `已启用 ${enabledProjectCount} 个 · 已停用 ${projectCount - enabledProjectCount} 个`, icon: Box, tone: "bg-primary/10 text-primary" },
     { label: "环境配置", value: envCount, hint: "在不同后端之间自由切换", icon: Layers, tone: "bg-info/10 text-info" },
     { label: "可用后端", value: healthyCount, suffix: `/ ${checkedEnvCount}`, hint: checkedEnvCount === 0 ? "当前没有启用检查的后端" : pendingChecks > 0 ? `${pendingChecks} 个后端等待检查` : healthyCount === checkedEnvCount ? "最近检查均可连接" : `${checkedEnvCount - healthyCount} 个后端连接异常`, icon: Activity, tone: "bg-success/10 text-success" },
-    { label: "监听端口", value: isCaddyActive && statusKnown ? uniquePorts.length : 0, hint: !statusKnown ? "正在确认引擎状态" : !isCaddyActive ? `引擎已停止 · 已配置 ${uniquePorts.length} 个端口` : uniquePorts.length ? uniquePorts.join(" · ") : "启用项目并选择环境后开始监听", icon: Radio, tone: "bg-warning/10 text-warning", mono: isCaddyActive && ports.length > 0 },
+    { label: "监听端口", value: statusKnown ? uniquePorts.length : 0, hint: !statusKnown ? "正在确认引擎状态" : !isCaddyActive ? `引擎已停止 · 已配置 ${configured.length} 个端口` : uniquePorts.length ? uniquePorts.join(" · ") : configured.length ? "管理接口中没有已确认生效的转发路由" : "启用项目并选择环境后开始监听", icon: Radio, tone: "bg-warning/10 text-warning", mono: statusKnown && ports.length > 0 },
   ]
 
   return (

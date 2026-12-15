@@ -1,6 +1,6 @@
 import { ArrowRight, ScrollText } from "lucide-react"
 import { EntityIcon } from "@/components/EntityIcon"
-import type { Project } from "@/api"
+import type { Project, ProjectStatus } from "@/api"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -10,16 +10,17 @@ import { cn } from "@/lib/utils"
 
 interface ProjectOverviewProps {
   projects: Project[]
+  statuses: ProjectStatus[] | null
   isCaddyActive: boolean
   statusKnown: boolean
   onOpenProject: (name: string) => void
   onViewRequests: (name: string) => void
 }
 
-export function ProjectOverview({ projects, isCaddyActive, statusKnown, onOpenProject, onViewRequests }: ProjectOverviewProps) {
+export function ProjectOverview({ projects, statuses, isCaddyActive, statusKnown, onOpenProject, onViewRequests }: ProjectOverviewProps) {
   return <section aria-label="所有项目" className="grid gap-4 min-[1100px]:grid-cols-2">
     {projects.map(project => {
-      const state = getProjectState(project, isCaddyActive, statusKnown)
+      const state = getProjectState(project, isCaddyActive, statusKnown, statuses?.find(status => status.name === project.name))
       const environment = project.environments[project.current]
       return <Card key={project.name}>
         <CardHeader>

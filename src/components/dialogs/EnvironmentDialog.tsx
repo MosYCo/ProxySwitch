@@ -46,6 +46,7 @@ interface EnvironmentDialogProps {
   environment?: Environment | null
   isCurrent?: boolean
   proxyDefaults?: ProxyOptions
+  seed?: { source: string; environment: Environment; suggestedName: string } | null
   onSave: (name: string, env: Environment) => Promise<boolean> | boolean
   onDelete?: (name: string) => Promise<boolean> | boolean
 }
@@ -57,6 +58,7 @@ export function EnvironmentDialog({
   environment,
   isCurrent = false,
   proxyDefaults,
+  seed,
   onSave,
   onDelete,
 }: EnvironmentDialogProps) {
@@ -65,6 +67,7 @@ export function EnvironmentDialog({
   const [desc, setDesc] = useState("")
   const [icon, setIcon] = useState<string | null>(null)
   const [insecureSkipVerify, setInsecureSkipVerify] = useState(true)
+  const [protectedEnvironment, setProtectedEnvironment] = useState(false)
   const [error, setError] = useState("")
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -74,6 +77,7 @@ export function EnvironmentDialog({
   useEffect(() => { if (error) errorBox.current?.scrollIntoView({ block: "nearest" }) }, [error])
 
   const isEditing = !!envName
+  const duplicating = !isEditing && !!seed
   const nameInvalid = error.includes("环境名称")
   const addrInvalid = error.includes("地址")
 
@@ -83,15 +87,23 @@ export function EnvironmentDialog({
       setAddr(environment.addr)
       setDesc(environment.desc || "")
       setInsecureSkipVerify(environment.insecure_skip_verify ?? true)
+      setProtectedEnvironment(environment.protected ?? false)
+    } else if (seed) {
+      setName(seed.suggestedName)
+      setAddr(seed.environment.addr)
+      setDesc(seed.environment.desc || "")
+      setInsecureSkipVerify(seed.environment.insecure_skip_verify ?? true)
+      setProtectedEnvironment(seed.environment.protected ?? false)
     } else {
       setName("")
       setAddr("")
       setDesc("")
       setInsecureSkipVerify(true)
+      setProtectedEnvironment(false)
     }
     setError("")
-    setIcon(environment?.icon ?? null)
-  }, [envName, environment, open])
+    setIcon((environment ?? seed?.environment)?.icon ?? null)
+  }, [envName, environment, seed, open])
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -133,6 +145,7 @@ export function EnvironmentDialog({
         desc: desc.trim(),
         icon,
         insecure_skip_verify: insecureSkipVerify,
+        protected: protectedEnvironment,
         proxy: proxyEditor.current?.read() || {},
         health: healthEditor.current?.read() || {},
       })
@@ -160,9 +173,9 @@ export function EnvironmentDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[560px]">
         <DialogHeader>
-          <DialogTitle>{isEditing ? "编辑环境" : "添加环境"}</DialogTitle>
+          <DialogTitle>{isEditing ? "编辑环境" : duplicating ? "复制环境" : "添加环境"}</DialogTitle>
           <DialogDescription>
-            {isEditing ? "修改环境的后端地址和连接选项" : "为当前项目添加一个后端环境"}
+            {isEditing ? "修改环境的后端地址和连接选项" : duplicating ? `从「${seed?.source}」复制配置，保存为一个新环境。` : "为当前项目添加一个后端环境"}
           </DialogDescription>
         </DialogHeader>
 
@@ -236,8 +249,23 @@ export function EnvironmentDialog({
                 aria-label="跳过 HTTPS 证书校验"
               />
             </Field>
-            <DetailsSection title="环境代理参数" disabled={saving || deleting}><fieldset disabled={saving || deleting} className="space-y-4"><p className="text-xs leading-5 text-muted-foreground">留空继承项目和全局默认，填写后仅对此环境生效。</p><ProxyEditor ref={proxyEditor} initialValue={environment?.proxy} inherited={proxyDefaults} /></fieldset></DetailsSection>
-            <DetailsSection title="环境健康检查" disabled={saving || deleting}><fieldset disabled={saving || deleting}><HealthEditor ref={healthEditor} initialValue={environment?.health} /></fieldset></DetailsSection>
+            <Field orientation="horizontal" data-disabled={saving || deleting || undefined}>
+              <FieldContent>
+                <FieldTitle>标记为受保护环境</FieldTitle>
+                <FieldDescription>
+                  切换到此环境前会再次确认并显示后端地址。默认不保护，也不会按名称自动判断。
+                </FieldDescription>
+              </FieldContent>
+              <Switch
+                id="protected-environment"
+                checked={protectedEnvironment}
+                onCheckedChange={setProtectedEnvironment}
+                disabled={saving || deleting}
+                aria-label="标记为受保护环境"
+              />
+            </Field>
+            <DetailsSection title="环境代理参数" disabled={saving || deleting}><fieldset disabled={saving || deleting} className="space-y-4"><p className="text-xs leading-5 text-muted-foreground">留空继承项目和全局默认，填写后仅对此环境生效。</p><ProxyEditor ref={proxyEditor} initialValue={(environment ?? seed?.environment)?.proxy} inherited={proxyDefaults} /></fieldset></DetailsSection>
+            <DetailsSection title="环境健康检查" disabled={saving || deleting}><fieldset disabled={saving || deleting}><HealthEditor ref={healthEditor} initialValue={(environment ?? seed?.environment)?.health} /></fieldset></DetailsSection>
           </FieldGroup>
 
           <DialogFooter className="gap-2">

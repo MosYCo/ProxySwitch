@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs"
 import type { Environment, Project } from "../../src/api/types"
 import { defaultSettings } from "../../src/lib/settings"
 
+type PreviewWindow = typeof window & {
+  __TAURI_INTERNALS__: { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> }
+}
+
 const test = base.extend<{ runtimeErrors: void }>({
   runtimeErrors: [async ({ page }, use) => {
     const errors: string[] = []
@@ -19,7 +23,7 @@ async function openProject(page: Page) {
 
 async function enableSampleEdits(page: Page) {
   await page.evaluate(async () => {
-    const api = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
     const read = api.invoke
     const projects = await read("list_projects") as Project[]
     api.invoke = async (command, args = {}) => {
@@ -109,6 +113,31 @@ test("设置标签页保留编辑内容、数字边界与放弃确认", async ({
   await dialog.getByRole("button", { name: "关闭", exact: true }).click()
   await page.getByRole("alertdialog").getByRole("button", { name: "放弃修改", exact: true }).click()
   await expect(dialog).toHaveCount(0)
+})
+
+test("分享导出仅发送项目范围，并提示重新填写敏感 Header 与检查继承值", async ({ page }) => {
+  await page.evaluate(() => {
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
+    const read = api.invoke
+    api.invoke = async (command, args) => {
+      if (command === "export_projects") return `示例下载/${args?.project === null ? "all" : args?.project}.json`
+      return read(command, args)
+    }
+  })
+  await page.getByRole("button", { name: "设置", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true })
+  await dialog.getByRole("tab", { name: "数据与备份", exact: true }).click()
+  const exportButton = dialog.getByRole("button", { name: "导出到下载目录", exact: true })
+  await exportButton.click()
+  await expect(dialog).toContainText("示例下载/all.json")
+  await dialog.getByRole("combobox", { name: "导出项目范围", exact: true }).click()
+  await page.getByRole("option", { name: "storefront", exact: true }).click()
+  await exportButton.click()
+  await expect(dialog).toContainText("示例下载/storefront.json")
+  const data = dialog.getByRole("tabpanel", { name: "数据与备份", exact: true })
+  await expect(data).toContainText(/敏感.*Header|Header.*敏感/)
+  await expect(data).toContainText(/重新填写|重新配置|补填/)
+  await expect(data).toContainText("继承")
 })
 
 test("高级参数折叠后仍保留值，菜单支持键盘并恢复焦点", async ({ page }) => {
@@ -217,7 +246,7 @@ test("环境明确区分正在转发、未使用与停止后的待生效状态",
   await expect(page.locator("html")).toHaveClass(/dark/)
   await page.screenshot({ path: test.info().outputPath("environment-dark.png"), fullPage: true, animations: "disabled" })
   await page.evaluate(() => {
-    const api = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
     const read = api.invoke
     api.invoke = async (command, args) => command === "get_caddy_status" ? { running: false, managed: false, reachable: false, pid: 0, uptime_secs: 0 } : command === "force_health_check" ? null : read(command, args)
   })
@@ -227,7 +256,7 @@ test("环境明确区分正在转发、未使用与停止后的待生效状态",
   await expect(current.getByText("启动引擎后生效", { exact: true })).toBeVisible()
   await expect(other.getByRole("button", { name: "启动引擎后切换", exact: true })).toBeDisabled()
   await page.evaluate(() => {
-    const api = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
     const read = api.invoke
     api.invoke = async (command, args) => {
       if (command === "get_caddy_status") return { running: true, managed: true, reachable: true, pid: 1234, uptime_secs: 1 }
@@ -239,6 +268,263 @@ test("环境明确区分正在转发、未使用与停止后的待生效状态",
   await page.getByRole("button", { name: "刷新工作台", exact: true }).click()
   await expect(current.getByText("启用项目后生效", { exact: true })).toBeVisible()
   await expect(current.getByText("正在使用 · 当前转发", { exact: true })).toHaveCount(0)
+})
+
+for (const scenario of [
+  { name: "托管进程仍在但管理接口失联", managed: true, expected: /未确认|无法确认/ },
+  { name: "外部管理接口在线但没有匹配路由", managed: false, expected: /未生效|未匹配/ },
+]) {
+  test(`${scenario.name}时，健康的后端也不代表正在转发`, async ({ page }) => {
+    const overview = page.getByRole("region", { name: "所有项目" })
+    await expect(overview.getByText("代理运行中", { exact: true })).toHaveCount(2)
+    await page.evaluate(managed => {
+      const api = (window as PreviewWindow).__TAURI_INTERNALS__
+      const read = api.invoke
+      api.invoke = async (command, args) => {
+        if (command === "get_caddy_status") return { managed, running: managed, reachable: !managed, pid: managed ? 1234 : 0, uptime_secs: 0 }
+        if (command === "get_proxy_status") {
+          if (managed) throw new Error("模拟管理接口失联")
+          return (await read(command) as object[]).map(row => ({ ...row, route_status: "unmatched" }))
+        }
+        if (command === "force_health_check") return null
+        return read(command, args)
+      }
+    }, scenario.managed)
+    await page.getByRole("button", { name: "刷新工作台", exact: true }).click()
+    await expect(overview.getByText("代理运行中", { exact: true })).toHaveCount(0)
+    await expect(overview).toContainText(scenario.expected)
+    await expect(page.getByRole("region", { name: "代理概览" }).getByText(/^:?8080$/)).toHaveCount(0)
+    await openProject(page)
+    await expect(page.getByRole("region", { name: "当前项目", exact: true })).toContainText(scenario.expected)
+    const current = page.getByRole("region", { name: "环境 development", exact: true })
+    await expect(current).toContainText("连接正常")
+    await expect(current).not.toContainText("当前转发")
+    await expect(current).toContainText(scenario.expected)
+  })
+}
+
+test("外部路由匹配时，后端连接异常与当前转发分别展示", async ({ page }) => {
+  await page.evaluate(() => {
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
+    const read = api.invoke
+    api.invoke = async (command, args) => {
+      if (command === "get_caddy_status") return { managed: false, running: false, reachable: true, pid: 0, uptime_secs: 0 }
+      if (command === "get_proxy_status") return (await read(command) as object[]).map(row => ({ ...row, route_status: "matched" }))
+      if (command === "get_health_status") return { storefront: { development: { healthy: false, error: "模拟后端超时", last_check: "2026-10-20T08:30:00Z" } } }
+      if (command === "force_health_check") return null
+      return read(command, args)
+    }
+  })
+  await page.getByRole("button", { name: "刷新工作台", exact: true }).click()
+  await openProject(page)
+  const current = page.getByRole("region", { name: "环境 development", exact: true })
+  await expect(current.getByText("连接异常", { exact: true })).toBeVisible()
+  await expect(current).toContainText("当前转发")
+})
+
+test("环境切换后不能用上一次的路由确认结果或成功提示冒充生效", async ({ page }) => {
+  await openProject(page)
+  await page.evaluate(async () => {
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
+    const read = api.invoke
+    const projects = await read("list_projects") as Project[]
+    const previous = (await read("get_proxy_status") as object[]).map(row => ({ ...row, route_status: "matched" }))
+    api.invoke = async (command, args = {}) => {
+      if (command === "get_proxy_status") return structuredClone(previous)
+      if (command === "list_projects") return structuredClone(projects)
+      if (command === "switch_environment") {
+        const project = projects.find(project => project.name === args.project)!
+        const from = project.current
+        project.current = args.environment as string
+        return { project: args.project, from, to: args.environment, applied: true }
+      }
+      return read(command, args)
+    }
+  })
+  const staging = page.getByRole("region", { name: "环境 staging", exact: true })
+  await staging.getByRole("button", { name: "切换到此环境", exact: true }).click()
+  await expect(staging.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  await expect(staging).not.toContainText("当前转发")
+  await expect(page.getByText(/请求现已转发至 staging/)).toHaveCount(0)
+})
+
+test("外部写入确认绑定本次操作：取消不重试，确认后仅重试一次", async ({ page }) => {
+  await openProject(page)
+  const install = (token: string) => page.evaluate(token => {
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
+    const read = api.invoke
+    const calls: string[] = []
+    ;(window as unknown as { __writeCalls: string[] }).__writeCalls = calls
+    let attempts = 0
+    api.invoke = async (command, args = {}) => {
+      if (command === "switch_environment") calls.push(args.externalWriteToken ? "switch_environment:confirmed" : command)
+      if (command === "resolve_external_write") calls.push(`${command}:${String(args.confirmed)}`)
+      if (command === "switch_environment") {
+        attempts++
+        if (attempts === 1) throw `EXTERNAL_WRITE:${JSON.stringify({ token, operation: "切换环境", target: "http://127.0.0.1:2019", current_admin: "localhost:2019", next_admin: "localhost:2019", projects: 2 })}`
+        return { project: args.project, from: "development", to: args.environment, applied: true }
+      }
+      if (command === "resolve_external_write") return null
+      return read(command, args)
+    }
+  }, token)
+  const calls = () => page.evaluate(() => (window as unknown as { __writeCalls: string[] }).__writeCalls)
+  const staging = page.getByRole("region", { name: "环境 staging", exact: true })
+
+  await install("token-cancel")
+  await staging.getByRole("button", { name: "切换到此环境", exact: true }).click()
+  const dialog = page.getByRole("alertdialog", { name: "写入外部 Caddy？" })
+  await expect(dialog).toContainText("切换环境")
+  await expect(dialog).toContainText("2 个已启用项目")
+  await dialog.getByRole("button", { name: "取消", exact: true }).click()
+  await expect(page.getByText(/已取消对外部 Caddy 的写入/).first()).toBeVisible()
+  await expect.poll(calls).toEqual(["switch_environment", "resolve_external_write:false"])
+
+  await install("token-confirm")
+  await staging.getByRole("button", { name: "切换到此环境", exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: "确认写入", exact: true }).click()
+  await expect.poll(calls).toEqual(["switch_environment", "resolve_external_write:true", "switch_environment:confirmed"])
+})
+
+test("受保护环境必须确认目标地址，取消不切换且历史可切回", async ({ page }) => {
+  await openProject(page)
+  const development = page.getByRole("region", { name: "环境 development", exact: true })
+  const production = page.getByRole("region", { name: "环境 production", exact: true })
+  await expect(development.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  await expect(production).toContainText("受保护")
+
+  await production.getByRole("button", { name: "确认后切换", exact: true }).click()
+  const dialog = page.getByRole("alertdialog", { name: "切换到受保护环境？" })
+  await expect(dialog).toContainText("storefront")
+  await expect(dialog).toContainText("development → production")
+  await expect(dialog).toContainText("https://api.example.com")
+  await dialog.getByRole("button", { name: "取消", exact: true }).click()
+  await expect(dialog).toBeHidden()
+  // Cancelling performs no switch: production is still inactive.
+  await expect(production.getByRole("button", { name: "确认后切换", exact: true })).toBeVisible()
+  await expect(development.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+
+  await production.getByRole("button", { name: "确认后切换", exact: true }).click()
+  await dialog.getByRole("button", { name: "确认切换", exact: true }).click()
+  await expect(production.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  const history = page.getByRole("region", { name: "切换历史" })
+  await expect(history).toContainText("development")
+  await expect(history).toContainText("production")
+  await expect(history).toContainText("已应用")
+
+  await history.getByRole("button", { name: "切回 development", exact: true }).click()
+  await expect(development.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  await expect(production.getByRole("button", { name: "确认后切换", exact: true })).toBeVisible()
+})
+
+test("较旧的路由轮询结果不能把失联的管理接口重新显示为正在转发", async ({ page }) => {
+  await page.addInitScript(() => {
+    type Internals = { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> }
+    let internals: Internals
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => internals,
+      set: (value: Internals) => {
+        const base = value.invoke
+        let caddyCalls = 0
+        let statusCalls = 0
+        value.invoke = async (command, args) => {
+          if (command === "get_caddy_status") {
+            return caddyCalls++ === 0
+              ? { running: false, managed: true, reachable: true, pid: 1234, uptime_secs: 1 }
+              : { running: true, managed: true, reachable: false, pid: 1234, uptime_secs: 1 }
+          }
+          if (command === "get_proxy_status") {
+            if (statusCalls++ === 0) await new Promise(resolve => setTimeout(resolve, 700))
+            return ((await base(command, args)) as object[]).map(row => ({ ...row, route_status: "matched" }))
+          }
+          return base(command, args)
+        }
+        internals = value
+      },
+    })
+  })
+  await page.goto("/docs/preview.html")
+  await page.getByRole("button", { name: "刷新工作台", exact: true }).click()
+  const overview = page.getByRole("region", { name: "所有项目" })
+  await expect(overview.getByText("代理运行中", { exact: true })).toHaveCount(0)
+  await expect(overview).toContainText(/未确认|无法确认/)
+  // The slower, older "matched" round arrives last and must be discarded.
+  await page.waitForTimeout(900)
+  await expect(overview.getByText("代理运行中", { exact: true })).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "代理概览" }).getByText(/^:?8080$/)).toHaveCount(0)
+})
+
+test("刷新等待期间旧路由结果立即失效，不继续显示当前转发", async ({ page }) => {
+  await openProject(page)
+  const current = page.getByRole("region", { name: "环境 development", exact: true })
+  await expect(current).toContainText("当前转发")
+  await page.evaluate(() => {
+    const api = (window as PreviewWindow).__TAURI_INTERNALS__
+    const read = api.invoke
+    let statusCalls = 0
+    api.invoke = async (command, args = {}) => {
+      if (command === "get_caddy_status") return { running: true, managed: true, reachable: true, pid: 1234, uptime_secs: 1 }
+      if (command === "get_proxy_status") {
+        statusCalls++
+        if (statusCalls > 0) await new Promise(resolve => setTimeout(resolve, 900))
+        return ((await read(command, args)) as object[]).map(row => ({ ...row, route_status: "unmatched" }))
+      }
+      if (command === "force_health_check") return null
+      return read(command, args)
+    }
+  })
+  await page.getByRole("button", { name: "刷新工作台", exact: true }).click()
+  // While the new route result is still in flight, the old confirmation is gone.
+  await expect(page.getByRole("region", { name: "当前项目" }).getByText("代理运行中", { exact: true })).toHaveCount(0, { timeout: 400 })
+  await expect(current).not.toContainText("当前转发", { timeout: 400 })
+  await page.waitForTimeout(1100)
+  await expect(current).toContainText("配置未生效")
+})
+
+test("切换期间的慢项目快照不会覆盖新选择", async ({ page }) => {
+  await page.addInitScript(() => {
+    type Internals = { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> }
+    let internals: Internals
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => internals,
+      set: (value: Internals) => {
+        const base = value.invoke
+        let calls = 0
+        value.invoke = async (command, args) => {
+          if (command === "list_projects") {
+            calls++
+            ;(window as unknown as { __projectCalls: number }).__projectCalls = calls
+            if (calls === 2) {
+              const snapshot = await base(command, args)
+              ;(window as unknown as { __slowStarted: boolean }).__slowStarted = true
+              return new Promise(resolve => {
+                ;(window as unknown as { __releaseSlow: () => void }).__releaseSlow = () => resolve(snapshot)
+              })
+            }
+          }
+          return base(command, args)
+        }
+        internals = value
+      },
+    })
+  })
+  await page.goto("/docs/preview.html")
+  await expect(page.getByRole("heading", { name: "项目总览", exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as { __slowStarted?: boolean }).__slowStarted))).toBe(true)
+
+  await openProject(page)
+  const staging = page.getByRole("region", { name: "环境 staging", exact: true })
+  await staging.getByRole("button", { name: "切换到此环境", exact: true }).click()
+  await expect(page.getByText("环境已切换", { exact: true }).first()).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __releaseSlow: () => void }).__releaseSlow())
+
+  // The slow snapshot predates the switch; a trailing refresh must replace it.
+  await expect(staging.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  await expect(page.getByRole("region", { name: "环境 development", exact: true }).getByRole("status", { name: "环境使用状态" })).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __projectCalls?: number }).__projectCalls ?? 0)).toBeGreaterThanOrEqual(3)
 })
 
 test("创建和编辑项目可保存图标并在侧栏与项目页展示", async ({ page }) => {
@@ -342,4 +628,65 @@ test("较小窗口仍可滚动填写高级环境配置并访问保存按钮", as
   await expect(settings.getByRole("button", { name: "保存设置", exact: true })).toBeInViewport()
   await expect(settings.getByRole("tablist", { name: "设置分类", exact: true })).toBeInViewport()
   await page.screenshot({ path: test.info().outputPath("settings-scroll.png"), fullPage: true, animations: "disabled" })
+})
+
+test("项目配置可预览匹配、改写与最终转发地址", async ({ page }) => {
+  await openProject(page)
+  await page.getByRole("button", { name: "编辑项目", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "编辑项目", exact: true })
+  await dialog.getByRole("button", { name: "路由预览", exact: true }).click()
+  const path = dialog.getByLabel("请求路径", { exact: true })
+  await path.fill("/storefront/api/orders")
+  await expect(dialog.getByText("/api/orders", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("http://127.0.0.1:3000/api/orders", { exact: true })).toBeVisible()
+  await path.fill("/elsewhere")
+  await expect(dialog.getByText("请求路径不匹配此项目的匹配前缀", { exact: true })).toBeVisible()
+  await dialog.getByRole("button", { name: "取消", exact: true }).click()
+})
+
+test("导入前展示项目与环境差异", async ({ page }) => {
+  await page.getByRole("button", { name: "设置", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true })
+  await dialog.getByRole("tab", { name: "数据与备份", exact: true }).click()
+  await dialog.getByLabel("选择配置文件", { exact: true }).setInputFiles({
+    name: "import.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      version: 1,
+      projects: {
+        storefront: {
+          name: "storefront",
+          listen: ":8080",
+          path_prefix: true,
+          strip_prefix: true,
+          enabled: true,
+          current: "development",
+          environments: {
+            development: { addr: "http://127.0.0.1:4000", desc: "" },
+            prod: { addr: "http://prod.example.com", desc: "" },
+          },
+        },
+      },
+    })),
+  })
+  await expect(dialog.getByText("import.json", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("覆盖", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("+prod", { exact: false })).toBeVisible()
+  await expect(dialog.getByText("~development", { exact: false })).toBeVisible()
+  await expect(dialog.getByText("-staging、production", { exact: false })).toBeVisible()
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+})
+
+test("环境可复制为新环境并保留连接配置", async ({ page }) => {
+  await enableSampleEdits(page)
+  await openProject(page)
+  const source = page.getByRole("region", { name: "环境 development", exact: true })
+  await source.getByRole("button", { name: "打开环境 development 的更多操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "复制环境", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "复制环境", exact: true })
+  await expect(dialog.getByLabel("环境名称", { exact: true })).toHaveValue("development-copy")
+  await expect(dialog.getByLabel("后端地址", { exact: true })).toHaveValue("http://127.0.0.1:3000")
+  await dialog.getByRole("button", { name: "添加环境", exact: true }).click()
+  await expect(page.getByText("环境已添加", { exact: false })).toBeVisible()
+  await expect(page.getByRole("region", { name: "环境 development-copy", exact: true })).toBeVisible()
 })

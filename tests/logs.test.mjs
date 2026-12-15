@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadTypeScript } from './load-typescript.mjs'
 
-const { initialLogState, logStateReducer, isRoutineLog, filterLogs, groupLogs, proxyRequest, filterRequests } = await loadTypeScript('../src/lib/logPresentation.ts')
+const { initialLogState, logStateReducer, logPageNeedsReconcile, nextLogWatermark, isRoutineLog, filterLogs, groupLogs, proxyRequest, filterRequests } = await loadTypeScript('../src/lib/logPresentation.ts')
 const entry = (id, overrides = {}) => ({ id, timestamp: new Date(1700000000000 + id * 1000).toISOString(), level: 'INFO', category: 'caddy', message: 'entry', ...overrides })
 const merge = (state, entries) => logStateReducer(state, { type: 'merge', entries })
 
@@ -27,6 +27,76 @@ test('heavy Caddy traffic cannot evict the software stream', () => {
   assert.equal(state.entries.length, 501)
   assert.equal(state.entries[0].id, 1)
   assert.equal(state.entries[1].id, 302)
+})
+
+test('incremental appends keep ids ordered, deduplicate snapshots and respect capacity', () => {
+  let state = logStateReducer({ ...initialLogState, limit: 1 }, { type: 'merge', entries: [entry(1), entry(2, { category: 'system' })] })
+  state = merge(state, [entry(3)])
+  assert.deepEqual(state.entries.map(log => log.id), [2, 3])
+  state = merge(state, [entry(2, { category: 'system' }), entry(3), entry(4), entry(5)])
+  assert.deepEqual(state.entries.map(log => log.id), [2, 5])
+  assert.equal(state.entries[0].category, 'system')
+  assert.equal(state.entries[1].category, 'caddy')
+})
+
+test('a merge applies clear cursors delivered with a page', () => {
+  let state = merge(initialLogState, [entry(1), entry(2), entry(3, { category: 'system' })])
+  state = logStateReducer(state, { type: 'merge', entries: [], clearedThrough: { runtime: 0, caddy: 2 } })
+  assert.deepEqual(state.entries.map(log => log.id), [3])
+  assert.deepEqual(state.clearedThrough, { runtime: 0, caddy: 2 })
+})
+
+test('a cleared entry cannot resurrect from a delayed live batch or old snapshot', () => {
+  const row = entry(5, { category: 'caddy', message: '/api?credential=private' })
+  let state = merge(initialLogState, [row])
+  state = logStateReducer(state, { type: 'clear', result: { source: 'caddy', through_id: 10 } })
+  assert.deepEqual(state.entries, [])
+  state = merge(state, [row, entry(11, { category: 'caddy' })])
+  assert.deepEqual(state.entries.map(log => log.id), [11])
+  state = logStateReducer(state, { type: 'merge', entries: [row], clearedThrough: { runtime: 0, caddy: 10 } })
+  assert.deepEqual(state.entries.map(log => log.id), [11])
+})
+
+test('clear watermarks stay per source so the other stream is unaffected', () => {
+  const caddy = entry(5, { category: 'caddy' })
+  const runtime = entry(6, { category: 'system' })
+  let state = merge(initialLogState, [caddy, runtime])
+  state = logStateReducer(state, { type: 'clear', result: { source: 'caddy', through_id: 10 } })
+  state = merge(state, [caddy, runtime])
+  assert.deepEqual(state.entries.map(log => log.id), [6])
+})
+
+test('a pending batch dropped after a clear never reaches the window', () => {
+  const stale = entry(7, { category: 'caddy' })
+  const fresh = entry(12, { category: 'caddy' })
+  let state = merge(initialLogState, [entry(1, { category: 'system' })])
+  state = logStateReducer(state, { type: 'clear', result: { source: 'caddy', through_id: 10 } })
+  state = merge(state, [stale, fresh])
+  assert.deepEqual(state.entries.map(log => log.id), [1, 12])
+})
+
+test('the page watermark follows complete pages, not truncated ones or live events', () => {
+  const page = (entries, hasMore, latest = 1200) => ({ entries, latest_id: latest, earliest_id: 1, capacity: 1000, cleared_through: { runtime: 0, caddy: 0 }, has_more: hasMore })
+  const rows = [entry(501), entry(1000)]
+  assert.equal(nextLogWatermark(page(rows, true), 500), 1000)
+  assert.equal(nextLogWatermark(page([entry(1001), entry(1200)], false), 1000), 1200)
+  // A complete page proves missing ids up to latest were cleared or evicted.
+  assert.equal(nextLogWatermark(page([], false, 1200), 500), 1200)
+  // An older snapshot cannot move the watermark backwards.
+  assert.equal(nextLogWatermark(page([entry(20)], false, 600), 500), 600)
+})
+
+test('pages reconcile on capacity changes, unseen clears and eviction gaps', () => {
+  const page = overrides => ({
+    entries: [], latest_id: 100, earliest_id: 40, capacity: 1000,
+    cleared_through: { runtime: 0, caddy: 0 }, has_more: false, ...overrides,
+  })
+  assert.equal(logPageNeedsReconcile(page({}), 50, 1000, { runtime: 0, caddy: 0 }), false)
+  assert.equal(logPageNeedsReconcile(page({ capacity: 2000 }), 50, 1000, { runtime: 0, caddy: 0 }), true)
+  assert.equal(logPageNeedsReconcile(page({ cleared_through: { runtime: 0, caddy: 60 } }), 50, 1000, { runtime: 0, caddy: 0 }), true)
+  assert.equal(logPageNeedsReconcile(page({ earliest_id: 60 }), 50, 1000, { runtime: 0, caddy: 0 }), true)
+  assert.equal(logPageNeedsReconcile(page({ earliest_id: 60 }), 0, null, { runtime: 0, caddy: 0 }), false)
+  assert.equal(logPageNeedsReconcile(page({ earliest_id: null }), 50, 1000, { runtime: 0, caddy: 0 }), false)
 })
 
 test('only successful read-only admin polling and diagnostics are routine', () => {

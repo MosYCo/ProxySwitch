@@ -1,5 +1,5 @@
 import { inputBehavior } from "@/lib/inputBehavior"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { Activity, Layers, Plus, Search, X } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -33,7 +33,15 @@ import { useCaddyStatus } from "@/hooks/useCaddyStatus"
 import { useDialogs } from "@/hooks/useDialogs"
 import { proxyApi } from "@/api"
 import { hasProxyRoute } from "@/lib/projectRouting"
+import { getProjectState } from "@/lib/projectState"
+import { ExternalWriteDialog } from "@/components/dialogs/ExternalWriteDialog"
+import { ProtectedSwitchDialog } from "@/components/dialogs/ProtectedSwitchDialog"
+import { SwitchHistoryPanel } from "@/components/SwitchHistoryPanel"
+import { createRefreshCoordinator } from "@/lib/refreshCoordinator"
 import { appEvents } from "@/lib/appEvents"
+import { protectedSwitchPreview, type ProtectedSwitchPreview } from "@/lib/protectedSwitch"
+import { errorMessage } from "@/lib/errors"
+import { useSwitchHistory } from "@/hooks/useSwitchHistory"
 import type { Project, Environment } from "@/api"
 
 export function Dashboard() {
@@ -52,8 +60,10 @@ export function Dashboard() {
     updateEnvironment,
     deleteEnvironment,
     switchEnvironment,
+    applySwitchOutcome,
     refresh,
     refreshHealth,
+    applyHealth,
     checkHealth,
   } = useProjects()
 
@@ -77,21 +87,41 @@ export function Dashboard() {
   const [switchingEnv, setSwitchingEnv] = useState<{ project: string; environment: string } | null>(null)
   const [caddyAction, setCaddyAction] = useState<"start" | "stop" | "restart" | null>(null)
   const [changingProject, setChangingProject] = useState<string | null>(null)
+  const [protectedSwitch, setProtectedSwitch] = useState<ProtectedSwitchPreview | null>(null)
+  const { records: switchRecords, refresh: refreshSwitchHistory } = useSwitchHistory()
+  // Tray events must reach the newest switch handler without re-subscribing on
+  // every project refresh.
+  const requestSwitchRef = useRef<(project: string, environment: string) => Promise<boolean>>(async () => false)
 
   const { isConnected, connectionError, on } = useAppEvents()
 
   const {
     caddyStatus,
+    proxyStatuses,
     isCaddyActive,
     canManageCaddy,
     startCaddy,
     stopCaddy,
     restartCaddy,
+    invalidateRoutes,
     refresh: refreshCaddyStatus,
   } = useCaddyStatus(() => {
     refresh()
     refreshHealth()
   })
+  const refreshRoutes = useCallback(() => {
+    invalidateRoutes()
+    return refreshCaddyStatus()
+  }, [invalidateRoutes, refreshCaddyStatus])
+  // One operation may emit several events; refresh each resource once and let
+  // health updates use their event payload instead of another IPC round trip.
+  const coordinator = useMemo(() => createRefreshCoordinator({
+    projects: refresh,
+    health: refreshHealth,
+    routes: refreshRoutes,
+    settings: refreshSettings,
+    history: refreshSwitchHistory,
+  }), [refresh, refreshHealth, refreshRoutes, refreshSettings, refreshSwitchHistory])
 
   const {
     projectDialogOpen,
@@ -101,26 +131,43 @@ export function Dashboard() {
     setEnvDialogOpen,
     editingEnvName,
     editingEnv,
+    duplicateSeed,
     openAddProject,
     openEditProject,
     openAddEnv,
     openEditEnv,
+    openDuplicateEnv,
   } = useDialogs()
 
   // 监听桌面应用事件
   useEffect(() => {
     const unsubSwitch = on(appEvents.environmentSwitched, () => {
-      refresh()
-      refreshHealth()
+      void coordinator.run("projects")
+      void coordinator.run("routes")
     })
     const unsubRestart = on(appEvents.proxyRestarted, () => {
-      refresh()
+      void coordinator.run("projects")
+      void coordinator.run("routes")
     })
-    const unsubHealth = on(appEvents.healthUpdated, () => {
-      refreshHealth()
+    const unsubHealth = on(appEvents.healthUpdated, (event) => applyHealth(event.data))
+    const unsubConfig = on(appEvents.configChanged, () => {
+      void coordinator.run("projects")
+      void coordinator.run("routes")
+      void coordinator.run("settings")
     })
-    const unsubConfig = on(appEvents.configChanged, () => { refresh(); refreshHealth(); refreshSettings() })
-    const unsubCaddy = on(appEvents.caddyStatusChanged, () => { refreshCaddyStatus() })
+    const unsubCaddy = on(appEvents.caddyStatusChanged, () => { void coordinator.run("routes") })
+    const unsubHistory = on(appEvents.switchHistoryChanged, () => { void coordinator.run("history") })
+    const unsubTraySwitch = on(appEvents.traySwitchRequested, (event) => {
+      const data = event.data as Partial<{ project: string; environment: string }> | null
+      if (!data?.project || !data.environment) return
+      setSelectedProject(data.project)
+      setView("project")
+      void requestSwitchRef.current(data.project, data.environment)
+    })
+    const unsubTrayFailed = on(appEvents.traySwitchFailed, (event) => {
+      const data = event.data as Partial<{ message: string }> | null
+      toast({ title: "托盘切换失败", description: data?.message || "未能完成托盘切换，当前环境未改变", variant: "destructive" })
+    })
 
     return () => {
       unsubSwitch()
@@ -128,12 +175,19 @@ export function Dashboard() {
       unsubHealth()
       unsubConfig()
       unsubCaddy()
+      unsubHistory()
+      unsubTraySwitch()
+      unsubTrayFailed()
     }
-  }, [on, refresh, refreshHealth, refreshCaddyStatus, refreshSettings])
+  }, [on, coordinator, applyHealth, toast])
 
   useEffect(() => {
-    if (isConnected) { refresh(); refreshHealth() }
-  }, [isConnected, refresh, refreshHealth])
+    if (!isConnected) return
+    void coordinator.run("projects")
+    void coordinator.run("health")
+    void coordinator.run("routes")
+    void coordinator.run("history")
+  }, [isConnected, coordinator])
 
   // 设置默认项目
   useEffect(() => {
@@ -182,7 +236,13 @@ export function Dashboard() {
   const checkedEnvs = checkedTargets.length
   const testedEnvs = checkedTargets.filter(([project, name]) => healthStatuses[project]?.[name] !== undefined).length
   const healthyEnvs = checkedTargets.filter(([project, name]) => healthStatuses[project]?.[name]?.healthy).length
-  const totalPorts = projects.filter(hasProxyRoute).map((p) => p.listen)
+  const configuredPorts = projects.filter(hasProxyRoute).map((p) => p.listen)
+  const statusKnown = caddyStatus !== null
+  const projectStatus = (project: Project) => proxyStatuses?.find((status) => status.name === project.name)
+  const projectState = (project: Project) => getProjectState(project, isCaddyActive, statusKnown, projectStatus(project))
+  // Only a route confirmed against the live admin configuration counts as a port
+  // that is currently being forwarded, not merely a configured project.
+  const activePorts = projects.filter((project) => projectState(project) === "running").map((p) => p.listen)
 
   const handleViewChange = (nextView: WorkspaceView) => {
     if (nextView === "logs") setLogProject(null)
@@ -201,21 +261,74 @@ export function Dashboard() {
     window.scrollTo({ top: 0 })
   }
 
-  const handleSwitch = async (envName: string) => {
-    if (selectedProject) {
-      try {
-        setSwitchingEnv({ project: selectedProject, environment: envName })
-        await switchEnvironment(selectedProject, envName)
-      } finally {
-        setSwitchingEnv(null)
+  // Every switch path (environment card, history rollback, tray hand-off) ends
+  // here, so a protected target always stops at the same confirmation.
+  const performSwitch = useCallback(async (projectName: string, envName: string, confirmedProtectedAddr?: string) => {
+    try {
+      setSwitchingEnv({ project: projectName, environment: envName })
+      invalidateRoutes()
+      const outcome = await switchEnvironment(projectName, envName, confirmedProtectedAddr)
+      applySwitchOutcome(outcome)
+      // The environment-switched and switch-history-changed events request the
+      // same refreshes; the coordinator shares one fetch and guarantees a
+      // trailing fetch if an older request was still in flight.
+      await Promise.all([coordinator.run("projects"), coordinator.run("routes"), coordinator.run("history")])
+      return true
+    } catch (err) {
+      const preview = protectedSwitchPreview(err)
+      if (preview) {
+        setProtectedSwitch(preview)
+        return false
       }
+      toast({ title: "切换失败", description: errorMessage(err, "切换环境失败"), variant: "destructive" })
+      return false
+    } finally {
+      setSwitchingEnv(null)
     }
+  }, [switchEnvironment, applySwitchOutcome, invalidateRoutes, coordinator, toast])
+
+  const requestSwitch = useCallback(async (projectName: string, envName: string) => {
+    const project = projects.find((item) => item.name === projectName)
+    const environment = project?.environments?.[envName]
+    if (!project || !environment) {
+      toast({ title: "切换失败", description: "项目或环境不存在", variant: "destructive" })
+      return false
+    }
+    // The cards follow this rule too; the check also covers tray hand-offs and
+    // history rollbacks whose source became stale.
+    if (!isCaddyActive || !statusKnown) {
+      toast({ title: "暂时无法切换", description: !statusKnown ? "正在确认引擎状态，请稍候" : "请先启动 Caddy 引擎再切换环境", variant: "destructive" })
+      return false
+    }
+    if (environment.protected) {
+      setProtectedSwitch({ project: projectName, environment: envName, from: project.current, to: envName, addr: environment.addr })
+      return false
+    }
+    return performSwitch(projectName, envName)
+  }, [projects, performSwitch, toast, isCaddyActive, statusKnown])
+  requestSwitchRef.current = requestSwitch
+
+  const confirmProtectedSwitch = async () => {
+    const request = protectedSwitch
+    if (!request) return
+    setProtectedSwitch(null)
+    await performSwitch(request.project, request.environment, request.addr)
+  }
+
+  const handleSwitch = (envName: string) => {
+    if (selectedProject) void requestSwitch(selectedProject, envName)
+  }
+
+  const handleTogglePinned = async () => {
+    if (!currentProject) return
+    await updateProject(currentProject.name, { ...currentProject, pinned: !currentProject.pinned })
   }
 
   const handleRefresh = async () => {
     try {
       setRefreshing(true)
-      await Promise.all([refresh(), checkHealth(), refreshCaddyStatus()])
+      invalidateRoutes()
+      await Promise.all([refresh(), checkHealth(), refreshRoutes()])
     } finally {
       setRefreshing(false)
     }
@@ -241,9 +354,10 @@ export function Dashboard() {
   const handleRestartProxy = async () => {
     try {
       setRestartingProxy(true)
+      invalidateRoutes()
       await proxyApi.restart()
-      await refresh()
-      toast({ title: "配置已重载", description: "代理配置已更新", variant: "success" })
+      await Promise.all([refresh(), refreshRoutes()])
+      toast({ title: "已提交重载", description: "正在重新核实管理接口中的转发路由", variant: "success" })
     } catch (err) {
       toast({ title: "重载失败", description: err instanceof Error ? err.message : String(err), variant: "destructive" })
     } finally {
@@ -255,8 +369,10 @@ export function Dashboard() {
     if (!selectedProject) return
     const name = selectedProject
     setChangingProject(name)
+    invalidateRoutes()
     try {
       await setProjectEnabled(name, enabled)
+      await refreshRoutes()
     } finally {
       setChangingProject(null)
     }
@@ -314,10 +430,20 @@ export function Dashboard() {
     }
   }
 
+  const handleDuplicateEnv = (envName: string) => {
+    if (!currentProject?.environments?.[envName]) return
+    const base = `${envName}-copy`
+    let suggestedName = base
+    let suffix = 2
+    while (currentProject.environments[suggestedName]) suggestedName = `${base}-${suffix++}`
+    openDuplicateEnv(envName, currentProject.environments[envName], suggestedName)
+  }
+
   return (
     <TooltipProvider delayDuration={200}><SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen} className="bg-background">
       <AppSidebar
         projects={projects}
+        statuses={proxyStatuses}
         selectedProject={selectedProject}
         view={view}
         onViewChange={handleViewChange}
@@ -363,19 +489,22 @@ export function Dashboard() {
               checkedEnvCount={checkedEnvs}
               testedEnvCount={testedEnvs}
               healthyCount={healthyEnvs}
-              ports={totalPorts}
+              ports={activePorts}
+              configuredPorts={configuredPorts}
               isCaddyActive={isCaddyActive}
-              statusKnown={caddyStatus !== null}
+              statusKnown={statusKnown}
             />}
-            {!loading && projects.length > 0 && <ProjectOverview projects={projects} isCaddyActive={isCaddyActive} statusKnown={caddyStatus !== null} onOpenProject={handleOpenProject} onViewRequests={handleProjectRequests} />}
+            {!loading && projects.length > 0 && <ProjectOverview projects={projects} statuses={proxyStatuses} isCaddyActive={isCaddyActive} statusKnown={statusKnown} onOpenProject={handleOpenProject} onViewRequests={handleProjectRequests} />}
             {!loading && projects.length === 0 && <EmptyState onAdd={openAddProject} />}
           </div>}
 
           {view === "project" && currentProject && <div className="page-enter flex flex-col gap-6">
             <ProjectToolbar
               project={currentProject}
+              state={projectState(currentProject)}
               onEditProject={handleEditProject}
               onViewRequests={() => handleProjectRequests(currentProject.name)}
+              onTogglePinned={handleTogglePinned}
               onRestartProxy={handleRestartProxy}
               restartingProxy={restartingProxy}
               isCaddyActive={isCaddyActive}
@@ -400,7 +529,7 @@ export function Dashboard() {
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 id="environments-heading" tabIndex={-1} className="flex scroll-mt-24 items-center gap-2 text-[15px] font-semibold">后端环境<span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium text-muted-foreground">{environments.length}</span></h2>
-                    <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{caddyStatus === null ? "正在确认引擎状态。" : !isCaddyActive ? "添加、编辑或切换环境前，请先启动 Caddy 引擎。" : currentProject.enabled ? "当前选择置顶，切换后立即更新此项目的转发目标。" : "项目已停用，选择环境后需启用项目才会转发请求。"}</p>
+                    <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{caddyStatus === null ? "正在确认引擎状态。" : !isCaddyActive ? "添加、编辑或切换环境前，请先启动 Caddy 引擎。" : currentProject.enabled ? "当前选择置顶；切换后会重新核实管理接口中的实际路由，确认前不显示为当前转发。" : "项目已停用，选择环境后需启用项目才会转发请求。"}</p>
                   </div>
                   <div className="flex w-full items-center gap-2 sm:w-auto">
                     <InputGroup className="min-w-0 flex-1 sm:w-[190px]">
@@ -430,12 +559,14 @@ export function Dashboard() {
                         environment={env}
                         isActive={currentProject.current === envName}
                         projectEnabled={currentProject.enabled}
+                        state={projectState(currentProject)}
                         isCaddyActive={isCaddyActive}
-                        statusKnown={caddyStatus !== null}
+                        statusKnown={statusKnown}
                         healthStatus={currentProject.enabled ? projectHealth?.[envName] : undefined}
                         healthCheckEnabled={healthCheckEnabled(settings, currentProject, envName, env)}
                         onSwitch={() => handleSwitch(envName)}
                         onEdit={() => handleEditEnv(envName)}
+                        onDuplicate={() => handleDuplicateEnv(envName)}
                         onDelete={() => handleDeleteEnv(envName)}
                         switching={switchingEnv?.project === currentProject.name && switchingEnv.environment === envName}
                         disabled={switchingEnv !== null || changingProject !== null || caddyAction !== null}
@@ -452,7 +583,12 @@ export function Dashboard() {
                 </Empty>}
               </section>
             )}
-
+            <SwitchHistoryPanel
+              project={currentProject}
+              records={switchRecords}
+              onSwitchBack={(environment) => { void requestSwitch(currentProject.name, environment) }}
+              disabled={switchingEnv !== null || changingProject !== null || caddyAction !== null || !isCaddyActive || !statusKnown}
+            />
           </div>}
 
           {view === "logs" && <LogViewer settings={settings} caddyStatus={caddyStatus} projects={projects} healthStatuses={healthStatuses} isConnected={isConnected} syncError={connectionError} initialProject={logProject} onSelectProject={handleOpenProject} />}
@@ -479,6 +615,7 @@ export function Dashboard() {
           envName={editingEnvName}
           environment={editingEnv}
           isCurrent={editingEnvName === currentProject?.current}
+          seed={duplicateSeed}
           proxyDefaults={resolveProxyOptions(settings.proxy, currentProject?.proxy)}
           onSave={handleSaveEnv}
           onDelete={handleDeleteEnv}
@@ -490,13 +627,20 @@ export function Dashboard() {
         open={caddySettingsOpen}
         onOpenChange={setCaddySettingsOpen}
         onSaved={() => {
-          refreshCaddyStatus()
+          refreshRoutes()
           refresh()
           refreshSettings()
           refreshHealth()
         }}
       />
       <UpdateDialog updater={updater} editing={projectDialogOpen || envDialogOpen || caddySettingsOpen} />
+      <ProtectedSwitchDialog
+        request={protectedSwitch}
+        onCancel={() => setProtectedSwitch(null)}
+        onConfirm={() => { void confirmProtectedSwitch() }}
+        confirming={switchingEnv?.project === protectedSwitch?.project && switchingEnv?.environment === protectedSwitch?.environment}
+      />
+      <ExternalWriteDialog />
     </SidebarProvider></TooltipProvider>
   )
 }

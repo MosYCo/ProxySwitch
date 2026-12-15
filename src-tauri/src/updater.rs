@@ -1,12 +1,12 @@
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{ipc::Channel, AppHandle, State};
+use tauri::{ipc::Channel, State};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
 
-use crate::{commands, AppState};
+use crate::{commands, AppHandle, AppState};
 
 const RELEASE_PAGE: &str = "https://github.com/MosYCo/ProxySwitch/releases/latest";
 

@@ -1,12 +1,16 @@
 use crate::events;
-use crate::model::{LogClearResult, LogEntry, LogLevel, LogSource};
+use crate::model::{LogClearResult, LogCursors, LogEntry, LogLevel, LogPage, LogSource};
 use crate::preferences::LogSettings;
+use crate::AppHandle;
 use chrono::Utc;
 use serde_json::Value;
 use std::collections::VecDeque;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, RwLock};
-use tauri::{AppHandle, Emitter};
+use std::time::Duration;
+use tauri::Emitter;
 
 pub struct Logger {
     entries: Mutex<LogBuffer>,
@@ -14,6 +18,12 @@ pub struct Logger {
     app_handle: Mutex<Option<AppHandle>>,
     settings: RwLock<LogSettings>,
     cleanup_date: Mutex<Option<chrono::NaiveDate>>,
+    disk: Mutex<Sender<DiskMessage>>,
+}
+
+enum DiskMessage {
+    Line { date: String, line: String },
+    Flush(Sender<()>),
 }
 
 #[cfg(test)]
@@ -61,11 +71,92 @@ mod tests {
     }
 
     #[test]
+    fn incremental_pages_return_only_new_entries_with_capacity_metadata() {
+        let directory = crate::test_support::Directory::new();
+        let logger = Logger::new(directory.0.to_str().unwrap()).unwrap();
+        for index in 0..10 {
+            logger.debug("system", &format!("entry {}", index));
+        }
+        let first = logger.page(0, Some(4));
+        assert_eq!(
+            first
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        assert_eq!(first.latest_id, 10);
+        assert_eq!(first.earliest_id, Some(1));
+        assert!(first.has_more);
+        assert_eq!(first.capacity, ENTRIES_PER_SOURCE * 2);
+        let second = logger.page(4, Some(4));
+        assert_eq!(
+            second
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            vec![5, 6, 7, 8]
+        );
+        assert!(second.has_more);
+        let last = logger.page(8, Some(4));
+        assert_eq!(
+            last.entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            vec![9, 10]
+        );
+        assert!(!last.has_more);
+        assert!(logger.page(10, None).entries.is_empty());
+    }
+
+    #[test]
+    fn clearing_exposes_a_cursor_that_incremental_pages_can_follow() {
+        let directory = crate::test_support::Directory::new();
+        let logger = Logger::new(directory.0.to_str().unwrap()).unwrap();
+        for index in 0..5 {
+            logger.info("system", &format!("entry {}", index));
+        }
+        let cleared = logger.clear(Some(LogSource::Runtime));
+        assert_eq!(cleared.through_id, 5);
+        let page = logger.page(0, None);
+        assert!(page.entries.is_empty());
+        assert_eq!(page.cleared_through.runtime, 5);
+        assert_eq!(page.cleared_through.caddy, 0);
+        logger.info("system", "after clear");
+        let page = logger.page(5, None);
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].id, 6);
+        assert_eq!(page.earliest_id, Some(6));
+    }
+
+    #[test]
+    fn buffered_disk_writes_keep_order_and_flush_on_demand() {
+        let directory = crate::test_support::Directory::new();
+        let logger = Logger::new(directory.0.to_str().unwrap()).unwrap();
+        for index in 0..100 {
+            logger.info("system", &format!("line {}", index));
+        }
+        logger.flush();
+        let file = directory
+            .0
+            .join(format!("{}.log", Utc::now().format("%Y-%m-%d")));
+        let output = std::fs::read_to_string(file).unwrap();
+        let lines: Vec<_> = output.lines().collect();
+        assert_eq!(lines.len(), 100);
+        assert!(lines[0].ends_with("line 0"));
+        assert!(lines[99].ends_with("line 99"));
+    }
+
+    #[test]
     fn raw_caddy_fields_are_preserved_in_the_disk_log() {
         let directory = crate::test_support::Directory::new();
         let logger = Logger::new(directory.0.to_str().unwrap()).unwrap();
         let data = serde_json::json!({"logger": "http.log.error", "error": "dial tcp: connection refused"});
         logger.log_with_data(LogLevel::Error, "caddy", "proxy failed", Some(data.clone()));
+        logger.flush();
         let entry = logger.get_recent(10).remove(0);
         let filename = directory
             .0
@@ -104,6 +195,7 @@ mod tests {
             value["request"]["uri"].as_str().unwrap(),
             Some(value.clone()),
         );
+        logger.flush();
         let file = directory
             .0
             .join(format!("{}.log", Utc::now().format("%Y-%m-%d")));
@@ -163,6 +255,7 @@ struct LogBuffer {
     caddy: VecDeque<LogEntry>,
     last_id: u64,
     limit: usize,
+    cleared_through: LogCursors,
 }
 impl Default for LogBuffer {
     fn default() -> Self {
@@ -171,6 +264,7 @@ impl Default for LogBuffer {
             caddy: VecDeque::new(),
             last_id: 0,
             limit: ENTRIES_PER_SOURCE,
+            cleared_through: LogCursors::default(),
         }
     }
 }
@@ -198,12 +292,37 @@ impl LogBuffer {
         entries
     }
 
+    fn page(&self, after_id: u64, limit: usize) -> (Vec<LogEntry>, bool) {
+        let mut entries: Vec<_> = self
+            .runtime
+            .iter()
+            .chain(&self.caddy)
+            .filter(|entry| entry.id > after_id)
+            .cloned()
+            .collect();
+        entries.sort_unstable_by_key(|entry| entry.id);
+        let has_more = entries.len() > limit;
+        entries.truncate(limit);
+        (entries, has_more)
+    }
+
+    fn earliest_id(&self) -> Option<u64> {
+        match (self.runtime.front(), self.caddy.front()) {
+            (Some(runtime), Some(caddy)) => Some(runtime.id.min(caddy.id)),
+            (Some(runtime), None) => Some(runtime.id),
+            (None, Some(caddy)) => Some(caddy.id),
+            (None, None) => None,
+        }
+    }
+
     fn clear(&mut self, source: Option<LogSource>) -> LogClearResult {
         if source != Some(LogSource::Caddy) {
             self.runtime.clear();
+            self.cleared_through.runtime = self.last_id;
         }
         if source != Some(LogSource::Runtime) {
             self.caddy.clear();
+            self.cleared_through.caddy = self.last_id;
         }
         LogClearResult {
             source,
@@ -212,10 +331,112 @@ impl LogBuffer {
     }
 }
 
+// Disk writes run on one worker thread so log producers never wait for a file
+// open/write/close. Lines are buffered and flushed on a short idle timeout or
+// in batches; `Logger::flush` drains the queue for shutdown and tests.
+struct DiskLog {
+    dir: PathBuf,
+    current: Option<(String, BufWriter<std::fs::File>)>,
+    pending: usize,
+}
+
+impl DiskLog {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            current: None,
+            pending: 0,
+        }
+    }
+
+    fn write(&mut self, date: &str, line: &str) {
+        if self
+            .current
+            .as_ref()
+            .is_none_or(|(current, _)| current != date)
+        {
+            self.flush();
+            match std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join(format!("{}.log", date)))
+            {
+                Ok(file) => self.current = Some((date.to_string(), BufWriter::new(file))),
+                Err(_) => self.current = None,
+            }
+        }
+        let Some((_, writer)) = self.current.as_mut() else {
+            return;
+        };
+        if writer.write_all(line.as_bytes()).is_ok() {
+            self.pending += 1;
+            if self.pending >= 64 {
+                self.flush();
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some((_, writer)) = self.current.as_mut() {
+            writer.flush().ok();
+        }
+        self.pending = 0;
+    }
+}
+
+fn run_disk_writer(dir: PathBuf, receiver: Receiver<DiskMessage>) {
+    let mut disk = DiskLog::new(dir);
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(250)) {
+            Ok(DiskMessage::Line { date, line }) => disk.write(&date, &line),
+            Ok(DiskMessage::Flush(acknowledge)) => {
+                disk.flush();
+                acknowledge.send(()).ok();
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if disk.pending > 0 {
+                    disk.flush();
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                disk.flush();
+                break;
+            }
+        }
+    }
+}
+
+impl Drop for Logger {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+fn log_line(entry: &LogEntry) -> String {
+    let details = entry
+        .data
+        .as_ref()
+        .map(|data| format!(" | {}", data))
+        .unwrap_or_default();
+    format!(
+        "{} [{}] [{}] {}{}\n",
+        entry.timestamp.format("%Y-%m-%d %H:%M:%S%.3f"),
+        entry.level,
+        entry.category,
+        entry.message,
+        details
+    )
+}
+
 impl Logger {
     pub fn new(log_dir: &str) -> anyhow::Result<Self> {
         let log_dir = PathBuf::from(log_dir);
         std::fs::create_dir_all(&log_dir)?;
+        let (disk, receiver) = mpsc::channel();
+        let writer_dir = log_dir.clone();
+        std::thread::Builder::new()
+            .name("backswitch-log-writer".into())
+            .spawn(move || run_disk_writer(writer_dir, receiver))?;
 
         Ok(Self {
             entries: Mutex::new(LogBuffer::default()),
@@ -223,7 +444,34 @@ impl Logger {
             app_handle: Mutex::new(None),
             settings: RwLock::new(LogSettings::default()),
             cleanup_date: Mutex::new(None),
+            disk: Mutex::new(disk),
         })
+    }
+
+    // Queue a preformatted line while the buffer lock still holds, so ids and
+    // disk lines stay in the same order without touching the filesystem.
+    fn enqueue_line(&self, entry: &LogEntry) {
+        let date = entry.timestamp.format("%Y-%m-%d").to_string();
+        if let Ok(sender) = self.disk.lock() {
+            sender
+                .send(DiskMessage::Line {
+                    date,
+                    line: log_line(entry),
+                })
+                .ok();
+        }
+    }
+
+    pub fn flush(&self) {
+        let (acknowledge, waited) = mpsc::channel();
+        if let Ok(sender) = self.disk.lock() {
+            if sender.send(DiskMessage::Flush(acknowledge)).is_err() {
+                return;
+            }
+        } else {
+            return;
+        }
+        waited.recv_timeout(Duration::from_secs(2)).ok();
     }
     pub fn configure(&self, settings: LogSettings) {
         let changed =
@@ -351,8 +599,9 @@ impl Logger {
             message,
             data: Some(value),
         });
-        self.write_to_file(&entry);
+        self.enqueue_line(&entry);
         drop(entries);
+        self.cleanup_old_files();
         if let Some(app) = self.app_handle.lock().unwrap().clone() {
             app.emit(events::LOG_CREATED, &entry).ok();
         }
@@ -374,11 +623,9 @@ impl Logger {
             message: message.to_string(),
             data,
         });
-
-        // Write to file
-        self.write_to_file(&entry);
-
+        self.enqueue_line(&entry);
         drop(entries);
+        self.cleanup_old_files();
 
         if let Some(app) = self.app_handle.lock().unwrap().clone() {
             app.emit(events::LOG_CREATED, &entry).ok();
@@ -408,6 +655,21 @@ impl Logger {
         self.entries.lock().unwrap().recent(limit)
     }
 
+    pub fn page(&self, after_id: u64, limit: Option<usize>) -> LogPage {
+        let capacity = self.capacity();
+        let limit = limit.unwrap_or(capacity).clamp(1, capacity.max(1));
+        let entries = self.entries.lock().unwrap();
+        let (page, has_more) = entries.page(after_id, limit);
+        LogPage {
+            entries: page,
+            latest_id: entries.last_id,
+            earliest_id: entries.earliest_id(),
+            capacity,
+            cleared_through: entries.cleared_through,
+            has_more,
+        }
+    }
+
     pub fn get_by_level(&self, level: &str) -> Vec<LogEntry> {
         self.get_recent(self.capacity())
             .into_iter()
@@ -424,34 +686,6 @@ impl Logger {
 
     pub fn clear(&self, source: Option<LogSource>) -> LogClearResult {
         self.entries.lock().unwrap().clear(source)
-    }
-
-    fn write_to_file(&self, entry: &LogEntry) {
-        self.cleanup_old_files();
-        let date = entry.timestamp.format("%Y-%m-%d").to_string();
-        let file_path = self.log_dir.join(format!("{}.log", date));
-        let details = entry
-            .data
-            .as_ref()
-            .map(|data| format!(" | {}", data))
-            .unwrap_or_default();
-        let line = format!(
-            "{} [{}] [{}] {}{}\n",
-            entry.timestamp.format("%Y-%m-%d %H:%M:%S%.3f"),
-            entry.level,
-            entry.category,
-            entry.message,
-            details
-        );
-
-        use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(file_path)
-        {
-            file.write_all(line.as_bytes()).ok();
-        }
     }
 }
 

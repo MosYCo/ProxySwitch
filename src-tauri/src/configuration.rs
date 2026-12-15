@@ -1,9 +1,12 @@
-use crate::caddy::Client;
+use crate::caddy::{generate_caddy_config, normalize_admin_url, Client};
 use crate::model::{Config, Environment, Project};
 use crate::store::Store;
-use crate::validation;
+use crate::{validation, AppState};
 use anyhow::{bail, Context, Result};
+use serde_json::Value;
+use std::time::{Duration, Instant};
 
+#[derive(Clone, PartialEq)]
 pub enum Change {
     CreateProject(Project),
     UpdateProject(String, Project),
@@ -15,7 +18,8 @@ pub enum Change {
     SwitchEnvironment(String, String),
     SetAdmin(String),
     Settings(String, crate::model::AppSettings),
-    Replace(Config),
+    Restore(Box<Config>, bool),
+    Reload,
     ImportProjects(std::collections::HashMap<String, Project>, bool),
 }
 
@@ -35,6 +39,7 @@ impl Change {
                 project.listen = update.listen;
                 project.desc = update.desc;
                 project.icon = update.icon;
+                project.pinned = update.pinned;
                 project.path_prefix = update.path_prefix;
                 project.strip_prefix = update.strip_prefix;
                 project.route_prefix = update.route_prefix;
@@ -81,7 +86,14 @@ impl Change {
                 next.caddy_admin = admin;
                 next.settings = settings;
             }
-            Self::Replace(config) => next = config,
+            Self::Restore(config, include_settings) => {
+                if include_settings {
+                    next = *config;
+                } else {
+                    next.projects = config.projects;
+                }
+            }
+            Self::Reload => {}
             Self::ImportProjects(projects, replace_all) => {
                 if replace_all {
                     next.projects.clear();
@@ -106,6 +118,451 @@ impl Change {
     }
 }
 
+impl Change {
+    // Consent is bound to the operation kind as well as its before/after state.
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::CreateProject(_) => "创建项目",
+            Self::UpdateProject(..) => "更新项目",
+            Self::SetProjectEnabled(..) => "启用或停用项目",
+            Self::DeleteProject(_) => "删除项目",
+            Self::CreateEnvironment(..) => "添加环境",
+            Self::UpdateEnvironment(..) => "更新环境",
+            Self::DeleteEnvironment(..) => "删除环境",
+            Self::SwitchEnvironment(..) => "切换环境",
+            Self::SetAdmin(_) => "修改管理地址",
+            Self::Settings(..) => "保存设置",
+            Self::Restore(..) => "恢复备份",
+            Self::Reload => "重载配置",
+            Self::ImportProjects(..) => "导入项目",
+        }
+    }
+}
+
+// One write may wait for confirmation at a time. The entry names the exact
+// operation, target, saved configuration, prepared configuration and runtime
+// snapshot from the preview. Nothing else can consume it.
+pub struct PendingWrite {
+    token: String,
+    operation: &'static str,
+    target: String,
+    previous: String,
+    next: String,
+    runtime: String,
+    current_admin: String,
+    next_admin: String,
+    projects: usize,
+    confirmed: bool,
+    expires: Instant,
+}
+
+fn preview(entry: &PendingWrite) -> serde_json::Value {
+    serde_json::json!({
+        "token": entry.token,
+        "operation": entry.operation,
+        "target": entry.target,
+        "current_admin": entry.current_admin,
+        "next_admin": entry.next_admin,
+        "projects": entry.projects,
+    })
+}
+
+fn confirmation_required(entry: &PendingWrite) -> anyhow::Error {
+    anyhow::anyhow!("EXTERNAL_WRITE:{}", preview(entry))
+}
+
+fn invalidated() -> anyhow::Error {
+    anyhow::anyhow!("写入确认已失效：操作、目标、配置或运行状态已变化，请重新执行操作")
+}
+
+// A discarded confirmation still guards its operation once: a client that omits
+// the identifier after a local change must not turn the retry into a local save.
+pub struct StaleWrite {
+    operation: &'static str,
+    expires: Instant,
+}
+
+async fn mark_stale(state: &AppState, operation: &'static str) {
+    *state.stale_write.lock().await = Some(StaleWrite {
+        operation,
+        expires: Instant::now() + Duration::from_secs(120),
+    });
+}
+
+// The confirmation is only marked usable after re-reading the same saved
+// configuration and the same live runtime snapshot. Any change drops it.
+pub(crate) async fn resolve(state: &AppState, token: String, confirmed: bool) -> Result<()> {
+    let _operation = state.config_operation.lock().await;
+    let mut guard = state.pending_write.lock().await;
+    let Some(mut entry) = guard.take() else {
+        return if confirmed {
+            Err(invalidated())
+        } else {
+            Ok(())
+        };
+    };
+    if entry.token != token || entry.expires <= Instant::now() {
+        return Err(invalidated());
+    }
+    if !confirmed {
+        return Ok(());
+    }
+    if state.caddy_manager.read().await.is_running() {
+        return Err(anyhow::anyhow!(
+            "管理目标已变为本应用托管的进程，请重新执行操作"
+        ));
+    }
+    let previous = {
+        let store = state.store.read().await;
+        serde_json::to_string(store.get_config())?
+    };
+    if previous != entry.previous {
+        return Err(invalidated());
+    }
+    let runtime = state.caddy_client.snapshot(&entry.target).await?;
+    let Some(runtime) = runtime else {
+        return Err(anyhow::anyhow!(
+            "管理接口不可达，请重新执行操作后再确认写入"
+        ));
+    };
+    if serde_json::to_string(&runtime)? != entry.runtime {
+        return Err(invalidated());
+    }
+    entry.confirmed = true;
+    *guard = Some(entry);
+    Ok(())
+}
+
+async fn take_pending(state: &AppState) -> Option<PendingWrite> {
+    state.pending_write.lock().await.take()
+}
+
+enum Plan {
+    Local,
+    Commit {
+        target: String,
+        runtime: Value,
+        new_admin_before: Option<Value>,
+    },
+    Reload {
+        target: String,
+        runtime: Value,
+    },
+}
+
+// Every project, environment, setting, import, restore, reload and admin change
+// ends here. External instances stay read-only unless this exact operation was
+// confirmed against the same target and runtime snapshot.
+pub(crate) async fn submit_with_token(
+    state: &AppState,
+    change: Change,
+    token: Option<String>,
+) -> Result<(Config, bool)> {
+    submit_with_startup(state, change, token, false).await
+}
+
+pub(crate) async fn submit_with_startup(
+    state: &AppState,
+    change: Change,
+    token: Option<String>,
+    startup_side_effect: bool,
+) -> Result<(Config, bool)> {
+    let _operation = state.config_operation.lock().await;
+    submit_locked(state, change, token, startup_side_effect).await
+}
+
+// The caller must hold `config_operation`. This lets a command inspect the same
+// locked snapshot it later writes (for example a protected switch confirmation)
+// without a concurrent edit slipping in between the check and the commit.
+pub(crate) async fn submit_locked(
+    state: &AppState,
+    change: Change,
+    token: Option<String>,
+    startup_side_effect: bool,
+) -> Result<(Config, bool)> {
+    let store = state.store.write().await;
+    let previous = store.get_config().clone();
+    let mut next = change.clone().prepare(&previous)?;
+    next.caddy_admin = crate::commands::normalize_caddy_admin_listen(&next.caddy_admin)
+        .map_err(anyhow::Error::msg)?;
+    let reload = matches!(change, Change::Reload);
+    let operation = change.operation();
+    let runtime_changed = reload
+        || crate::caddy::generate_caddy_config(&previous)
+            != crate::caddy::generate_caddy_config(&next);
+    let target = normalize_admin_url(&state.caddy_client.admin_url());
+    // Compute the OS side effect from the locked snapshot, never a stale preview.
+    let startup = startup_side_effect
+        .then(|| {
+            (
+                previous.settings.startup.launch_at_login,
+                next.settings.startup.launch_at_login,
+            )
+        })
+        .filter(|(before, after)| before != after);
+
+    let previous_json = serde_json::to_string(&previous)?;
+    let next_json = serde_json::to_string(&next)?;
+    let mut plan = Plan::Local;
+    if token.is_none() {
+        // A tokenless retry right after an invalidated confirmation is rejected
+        // once instead of silently becoming a fresh local save.
+        let mut stale = state.stale_write.lock().await;
+        if let Some(entry) = stale.take() {
+            if entry.operation == operation && entry.expires > Instant::now() {
+                return Err(invalidated());
+            }
+        }
+    }
+    if let Some(token) = token {
+        // A retry presents the identifier issued with its own preview. Any change
+        // fails this transaction instead of becoming a fresh offline save.
+        let entry = take_pending(state).await.ok_or_else(invalidated)?;
+        if entry.token != token
+            || entry.expires <= Instant::now()
+            || !entry.confirmed
+            || entry.operation != operation
+            || entry.previous != previous_json
+            || entry.next != next_json
+            || entry.target != target
+            || state.caddy_manager.read().await.is_running()
+        {
+            mark_stale(state, entry.operation).await;
+            return Err(invalidated());
+        }
+        let runtime = match state.caddy_client.snapshot(&entry.target).await {
+            Ok(Some(runtime)) => runtime,
+            _ => {
+                mark_stale(state, entry.operation).await;
+                return Err(invalidated());
+            }
+        };
+        if serde_json::to_string(&runtime)? != entry.runtime {
+            mark_stale(state, entry.operation).await;
+            return Err(invalidated());
+        }
+        if reload {
+            plan = Plan::Reload {
+                target: entry.target,
+                runtime,
+            };
+        } else {
+            // Preflight the confirmed new address before the final re-read of
+            // the checked target, so an external edit during this read aborts.
+            let next_admin = normalize_admin_url(&next.caddy_admin);
+            let new_admin_before = if next_admin != entry.target {
+                state
+                    .caddy_client
+                    .snapshot(&next_admin)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            plan = Plan::Commit {
+                target: entry.target,
+                runtime,
+                new_admin_before,
+            };
+        }
+    } else if runtime_changed {
+        let pending = take_pending(state).await;
+        // Only the retry carrying this preview's token may resume a prepared
+        // write. A tokenless duplicate must not consume it or write anything.
+        let blocked = pending.as_ref().is_some_and(|entry| {
+            entry.expires > Instant::now()
+                && entry.operation == operation
+                && entry.previous == previous_json
+                && entry.next == next_json
+        });
+        if blocked {
+            *state.pending_write.lock().await = pending;
+            return Err(anyhow::anyhow!(
+                "该操作已有待确认或已确认的写入；请使用确认标识重试，或在确认对话框中取消"
+            ));
+        }
+        if state.caddy_manager.read().await.is_running() {
+            if let Some(entry) = &pending {
+                mark_stale(state, entry.operation).await;
+            }
+            let runtime = state
+                .caddy_client
+                .snapshot(&target)
+                .await
+                .context("无法读取 Caddy 运行配置，配置未保存")?
+                .context("无法读取 Caddy 运行配置，配置未保存")?;
+            if reload {
+                plan = Plan::Reload { target, runtime };
+            } else {
+                let next_admin = normalize_admin_url(&next.caddy_admin);
+                let new_admin_before = if next_admin != target {
+                    state
+                        .caddy_client
+                        .snapshot(&next_admin)
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
+                plan = Plan::Commit {
+                    target,
+                    runtime,
+                    new_admin_before,
+                };
+            }
+        } else {
+            let snapshot = state.caddy_client.snapshot(&target).await;
+            let mut guard = state.pending_write.lock().await;
+            match snapshot {
+                Err(error) => {
+                    if let Some(entry) = &pending {
+                        mark_stale(state, entry.operation).await;
+                    }
+                    return Err(error.context("无法读取外部 Caddy 运行配置，未写入且未保存"));
+                }
+                Ok(None) => {
+                    if let Some(entry) = &pending {
+                        mark_stale(state, entry.operation).await;
+                    }
+                    if reload {
+                        return Err(anyhow::anyhow!(
+                            "管理接口不可达，无法重载运行配置；未修改本地配置或备份"
+                        ));
+                    }
+                    // The same operation cannot degrade into an offline save even
+                    // if the admin address changed meanwhile.
+                    if pending
+                        .as_ref()
+                        .is_some_and(|entry| entry.operation == operation)
+                    {
+                        return Err(invalidated());
+                    }
+                    plan = Plan::Local;
+                }
+                Ok(Some(runtime)) => {
+                    let runtime_json = serde_json::to_string(&runtime)?;
+                    match pending {
+                        Some(entry)
+                            if entry.operation == operation
+                                && entry.previous == previous_json
+                                && entry.next == next_json =>
+                        {
+                            if entry.target != target
+                                || entry.runtime != runtime_json
+                                || entry.expires <= Instant::now()
+                            {
+                                mark_stale(state, entry.operation).await;
+                                return Err(invalidated());
+                            }
+                            if !entry.confirmed {
+                                *guard = Some(entry);
+                                return Err(confirmation_required(guard.as_ref().unwrap()));
+                            }
+                            // A confirmed write is only resumed by its token.
+                            mark_stale(state, entry.operation).await;
+                            return Err(invalidated());
+                        }
+                        _ => {
+                            if let Some(entry) = &pending {
+                                mark_stale(state, entry.operation).await;
+                            }
+                            let entry = PendingWrite {
+                                token: uuid::Uuid::new_v4().to_string(),
+                                operation,
+                                target,
+                                previous: previous_json,
+                                next: next_json,
+                                runtime: runtime_json,
+                                current_admin: previous.caddy_admin.clone(),
+                                next_admin: next.caddy_admin.clone(),
+                                projects: next.projects.values().filter(|p| p.enabled).count(),
+                                confirmed: false,
+                                expires: Instant::now() + Duration::from_secs(120),
+                            };
+                            let error = confirmation_required(&entry);
+                            *guard = Some(entry);
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Local preferences never touch the runtime; any pending preview is stale.
+        if let Some(entry) = take_pending(state).await {
+            mark_stale(state, entry.operation).await;
+        }
+    }
+    drop(store);
+
+    let startup_applied = if let Some((before, after)) = startup {
+        if let Err(error) = crate::settings::set_launch_at_login(after) {
+            return Err(anyhow::anyhow!("开机自启设置失败: {:#}", error));
+        }
+        Some(before)
+    } else {
+        None
+    };
+    let mut store = state.store.write().await;
+    let outcome = match plan {
+        Plan::Local => store
+            .replace_config(next.clone())
+            .map(|_| (next, false))
+            .map_err(anyhow::Error::from),
+        Plan::Commit {
+            target,
+            runtime,
+            new_admin_before,
+        } => commit_verified(
+            &mut store,
+            &state.caddy_client,
+            next,
+            &target,
+            &runtime,
+            new_admin_before,
+        )
+        .await
+        .map(|config| (config, true)),
+        Plan::Reload { target, runtime } => {
+            let config = next;
+            reload_verified(&state.caddy_client, &config, &target, &runtime)
+                .await
+                .map(|_| (config, true))
+        }
+    };
+    let outcome = match outcome {
+        Ok((config, applied)) => {
+            state.caddy_client.set_admin_url(&config.caddy_admin);
+            Ok((config, applied))
+        }
+        Err(error) => {
+            let rollback = startup_applied
+                .map(crate::settings::set_launch_at_login)
+                .transpose();
+            Err(anyhow::anyhow!(
+                "{:#}{}",
+                error,
+                rollback
+                    .err()
+                    .map(|e| format!("；恢复开机自启失败: {:#}", e))
+                    .unwrap_or_default()
+            ))
+        }
+    };
+    drop(store);
+    if let Ok((config, _)) = &outcome {
+        state.logger.configure(config.settings.logs.clone());
+        // Wake the checker so interval/path/selection changes apply immediately.
+        state.health_checker.read().await.wake();
+    }
+    outcome
+}
+
+// Unit and integration tests exercise the low-level committed runtime directly;
+// the app always goes through submit, which also enforces external write consent.
+#[cfg(test)]
 pub async fn set_project_enabled(
     store: &mut Store,
     client: &Client,
@@ -115,8 +572,6 @@ pub async fn set_project_enabled(
 ) -> Result<(Config, bool)> {
     let next = Change::SetProjectEnabled(name.into(), enabled).prepare(store.get_config())?;
     if !engine_running && client.health_check().await.is_err() {
-        // Save the desired startup selection while the engine is stopped. A live
-        // managed child must always confirm its runtime change before saving.
         store.replace_config(next.clone())?;
         Ok((next, false))
     } else {
@@ -130,53 +585,158 @@ pub async fn set_project_enabled(
     }
 }
 
+#[cfg(test)]
 pub async fn commit_change(store: &mut Store, client: &Client, change: Change) -> Result<Config> {
     let next = change.prepare(store.get_config())?;
-    let previous_admin = client.admin_url();
+    let target = normalize_admin_url(&client.admin_url());
     let runtime = client
         .get_config()
         .await
         .context("无法读取 Caddy 状态，配置未保存；请确认服务已启动")?;
-    if let Err(apply_error) = client.load_config(&next).await {
-        // A lost/error response need not mean that the server did not apply it.
-        // Only inspect/restore the explicitly selected instance, never a default address.
-        match client.get_config().await {
-            Ok(actual) if actual == runtime => {
-                bail!("Caddy 拒绝配置，原配置未保存：{}", apply_error);
-            }
-            Ok(_) => match client.load_json_config(&runtime).await {
-                Ok(()) => bail!(
-                    "Caddy 提交失败，运行配置已恢复，原配置未保存：{}",
-                    apply_error
-                ),
-                Err(rollback_error) => bail!(
-                    "Caddy 提交失败且回滚失败，本地配置未保存，运行状态待确认：{}；{}",
-                    apply_error,
-                    rollback_error
-                ),
-            },
-            Err(check_error) => bail!(
-                "Caddy 提交结果无法确认，本地配置未保存，请检查服务或重载原配置：{}；{}",
-                apply_error,
-                check_error
-            ),
-        }
+    let next_admin = normalize_admin_url(&next.caddy_admin);
+    let new_admin_before = if next_admin != target {
+        client.snapshot(&next_admin).await.ok().flatten()
+    } else {
+        None
+    };
+    commit_verified(store, client, next, &target, &runtime, new_admin_before).await
+}
+
+// Writes run against the target and snapshot checked for this transaction.
+// Rollback never guesses an address: it inspects the address that should hold
+// the applied configuration before sending anything back.
+async fn commit_verified(
+    store: &mut Store,
+    client: &Client,
+    next: Config,
+    target: &str,
+    runtime: &Value,
+    next_admin_before: Option<Value>,
+) -> Result<Config> {
+    let next_admin = normalize_admin_url(&next.caddy_admin);
+    let applied = generate_caddy_config(&next);
+    // The new-address preflight already happened. Re-read the checked target
+    // immediately before the write: another manager may have changed it.
+    match client.snapshot(target).await {
+        Ok(Some(actual)) if actual == *runtime => {}
+        _ => bail!("运行配置在提交前已发生变化，未写入任何实例；请重新执行操作"),
     }
-    client.set_admin_url(&next.caddy_admin);
-    if let Err(save_error) = store.replace_config(next.clone()) {
-        match client.load_json_config(&runtime).await {
-            Ok(()) => {
-                client.set_admin_url(&previous_admin);
-                bail!("保存失败，Caddy 已恢复原配置：{}", save_error);
+    if let Err(apply_error) = client.post_config(target, &applied).await {
+        // A failed submit never commits local state. Only a verifiable applied
+        // copy of this write may be restored, and an unchanged checked address
+        // stops immediately without touching any other address.
+        let inspected = client.snapshot(target).await;
+        if matches!(&inspected, Ok(Some(actual)) if actual == runtime) {
+            bail!("Caddy 拒绝配置，原配置未保存：{}", apply_error);
+        }
+        let restore_at = match &inspected {
+            Ok(Some(actual)) if actual == &applied => Some(target.to_string()),
+            // A visible but different configuration cannot be attributed to us.
+            Ok(Some(_)) => None,
+            // Only a lost or unreadable checked address leaves the confirmed new
+            // address as the possible holder of this write.
+            Ok(None) | Err(_) if next_admin != target => {
+                if next_admin_before.as_ref() == Some(&applied) {
+                    None
+                } else {
+                    match client.snapshot(&next_admin).await {
+                        Ok(Some(actual)) if actual == applied => Some(next_admin.clone()),
+                        _ => None,
+                    }
+                }
             }
+            _ => None,
+        };
+        if let Some(address) = restore_at {
+            return Err(restore_failed_write(&client, &address, runtime, &apply_error).await);
+        }
+        bail!(
+            "Caddy 提交结果无法确认，已核查原地址与本次确认的新地址；未向未核实实例发送回滚，本地配置未保存：{}",
+            apply_error
+        );
+    }
+    if let Err(save_error) = store.replace_config(next.clone()) {
+        // The runtime may now live at next_admin. Restore only a verified copy of
+        // the applied configuration that this write can be credited for.
+        let verified = match client.snapshot(&next_admin).await {
+            Ok(Some(actual)) if actual == applied => {
+                next_admin == target || next_admin_before.as_ref() != Some(&applied)
+            }
+            _ => false,
+        };
+        let restored = if verified {
+            client.post_config(&next_admin, runtime).await
+        } else {
+            Err(anyhow::anyhow!("无法核实该地址由本次提交写入"))
+        };
+        match restored {
+            Ok(()) => bail!(
+                "本地配置保存失败，运行配置已恢复；客户端保持已保存的管理地址：{}",
+                save_error
+            ),
             Err(rollback_error) => bail!(
-                "保存失败且 Caddy 回滚失败，请重载原配置。保存错误：{}；回滚错误：{}",
+                "本地配置保存失败，运行状态待确认；客户端保持已保存的管理地址。保存错误：{}；恢复错误：{:#}",
                 save_error,
                 rollback_error
             ),
         }
     }
+    // Only durable local state and a successful apply activate a new admin target.
+    client.set_admin_url(&next.caddy_admin);
     Ok(next)
+}
+
+async fn restore_failed_write(
+    client: &Client,
+    address: &str,
+    runtime: &Value,
+    apply_error: &anyhow::Error,
+) -> anyhow::Error {
+    match client.post_config(address, runtime).await {
+        Ok(()) => anyhow::anyhow!(
+            "Caddy 提交失败，运行配置已恢复，原配置未保存：{}",
+            apply_error
+        ),
+        Err(rollback_error) => anyhow::anyhow!(
+            "Caddy 提交失败且恢复失败，本地配置未保存，运行状态待确认：{}；{}",
+            apply_error,
+            rollback_error
+        ),
+    }
+}
+
+// Reload replaces the runtime only. It must not rewrite the saved configuration
+// or rotate backups when the desired configuration did not change.
+async fn reload_verified(
+    client: &Client,
+    config: &Config,
+    target: &str,
+    runtime: &Value,
+) -> Result<()> {
+    let applied = generate_caddy_config(config);
+    match client.snapshot(target).await {
+        Ok(Some(actual)) if actual == *runtime => {}
+        _ => bail!("运行配置在重载前已发生变化，未写入；请重新执行操作"),
+    }
+    if let Err(apply_error) = client.post_config(target, &applied).await {
+        match client.snapshot(target).await {
+            Ok(Some(actual)) if actual == *runtime => {
+                bail!("重载失败，运行配置未改变：{}", apply_error);
+            }
+            Ok(Some(actual)) if actual == applied => {
+                match client.post_config(target, runtime).await {
+                    Ok(()) => bail!("重载失败，运行配置已恢复：{}", apply_error),
+                    Err(rollback_error) => bail!(
+                        "重载失败且恢复失败，运行状态待确认：{}；{}",
+                        apply_error,
+                        rollback_error
+                    ),
+                }
+            }
+            _ => bail!("重载结果无法确认，未发送回滚：{}", apply_error),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -365,7 +925,7 @@ mod tests {
         assert_eq!(p.current, "prod");
         assert_eq!(p.environments.len(), 2);
         assert_eq!(
-            endpoint.requests.lock().unwrap()[1].body["apps"]["http"]["servers"],
+            endpoint.requests.lock().unwrap()[2].body["apps"]["http"]["servers"],
             json!({})
         );
         set_project_enabled(&mut store, &client, "demo", true, true)
@@ -456,6 +1016,7 @@ mod tests {
                     addr: "http://127.0.0.1:4000".into(),
                     desc: String::new(),
                     insecure_skip_verify: false,
+                    protected: false,
                 },
             );
         store.replace_config(original).unwrap();
@@ -470,7 +1031,7 @@ mod tests {
         assert!(format!("{:#}", error).contains("port occupied"));
         assert_eq!(store.get_project("demo").unwrap().current, "dev");
         assert_eq!(std::fs::read(&file.0).unwrap(), disk);
-        assert_eq!(endpoint.requests.lock().unwrap().len(), 3);
+        assert_eq!(endpoint.requests.lock().unwrap().len(), 4);
         assert_eq!(client.admin_url(), format!("http://{}", endpoint.address));
     }
     #[tokio::test]
@@ -489,18 +1050,20 @@ mod tests {
         let reopened = Store::new(file.0.to_str().unwrap()).unwrap();
         assert_eq!(reopened.get_project("demo").unwrap().desc, "saved");
         let requests = endpoint.requests.lock().unwrap();
-        assert_eq!(requests[1].path, "/load");
-        assert!(requests[1].body["apps"]["http"]["servers"].is_object());
+        assert_eq!(requests[2].path, "/load");
+        assert!(requests[2].body["apps"]["http"]["servers"].is_object());
     }
     #[tokio::test]
     async fn failed_disk_save_restores_the_actual_previous_runtime() {
         let previous_runtime =
             json!({"apps": {"http": {"servers": {"external": {"listen": [":19000"]}}}}});
-        let snapshot = previous_runtime.clone();
+        let runtime = std::sync::Arc::new(std::sync::Mutex::new(previous_runtime.clone()));
+        let current = runtime.clone();
         let endpoint = server(move |request| {
             if request.method == "GET" {
-                (200, snapshot.clone())
+                (200, current.lock().unwrap().clone())
             } else {
+                *current.lock().unwrap() = request.body.clone();
                 (200, json!({}))
             }
         })
@@ -516,11 +1079,11 @@ mod tests {
         let error = commit_change(&mut store, &client, Change::DeleteProject("demo".into()))
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("已恢复原配置"));
+        assert!(error.to_string().contains("运行配置已恢复"));
         assert!(store.get_project("demo").is_some());
         let requests = endpoint.requests.lock().unwrap();
-        assert_eq!(requests.len(), 3);
-        assert_eq!(requests[2].body, previous_runtime);
+        assert_eq!(requests.len(), 5);
+        assert_eq!(requests[4].body, previous_runtime);
     }
 }
 
@@ -575,5 +1138,49 @@ mod response_recovery_tests {
         assert_eq!(*runtime.lock().unwrap(), original_runtime);
         assert!(store.get_project("demo").is_some());
         assert_eq!(std::fs::read(file).unwrap(), disk);
+    }
+
+    #[tokio::test]
+    async fn an_unverifiable_runtime_change_is_not_overwritten() {
+        let original_runtime = json!({"apps": {"http": {"servers": {}}}, "unchanged": true});
+        let runtime = Arc::new(Mutex::new(original_runtime.clone()));
+        let posts = Arc::new(AtomicUsize::new(0));
+        let (server_runtime, server_posts) = (runtime.clone(), posts.clone());
+        let endpoint = server(move |request| {
+            if request.method == "GET" {
+                return (200, server_runtime.lock().unwrap().clone());
+            }
+            if server_posts.fetch_add(1, Ordering::SeqCst) == 0 {
+                *server_runtime.lock().unwrap() = json!({"partial": true});
+                return (500, json!({}));
+            }
+            *server_runtime.lock().unwrap() = request.body.clone();
+            (200, json!({}))
+        })
+        .await;
+        let directory = crate::test_support::Directory::new();
+        let file = directory.0.join("config.json");
+        let mut store = Store::new(file.to_str().unwrap()).unwrap();
+        let p = crate::caddy::generator::tests::project("demo", false, "http://127.0.0.1:3000");
+        store
+            .replace_config(Config {
+                caddy_admin: endpoint.address.clone(),
+                projects: std::collections::HashMap::from([("demo".into(), p)]),
+                ..Config::default()
+            })
+            .unwrap();
+        let disk = std::fs::read(&file).unwrap();
+        let error = commit_change(
+            &mut store,
+            &Client::new(&endpoint.address),
+            Change::DeleteProject("demo".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("无法确认"), "{:#}", error);
+        assert_eq!(*runtime.lock().unwrap(), json!({"partial": true}));
+        assert!(store.get_project("demo").is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), disk);
+        assert_eq!(endpoint.requests.lock().unwrap().len(), 4);
     }
 }

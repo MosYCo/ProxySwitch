@@ -4,7 +4,7 @@
   "author": "Moss",
   "private": true,
   "license": "MIT",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "type": "module",
   "packageManager": "pnpm@11.10.0",
   "engines": {
@@ -23,6 +23,7 @@
     "ui:update": "node scripts/shadcn.mjs update",
     "ui:add": "node scripts/shadcn.mjs add",
     "preview": "vite preview",
+    "perf:measure": "node scripts/measure-perf.mjs",
     "release:notes": "node scripts/release-notes.mjs",
     "release:prepare": "node scripts/prepare-version.mjs",
     "release:github": "node scripts/github-release.mjs",

@@ -5,7 +5,8 @@ import { useToastContext } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 
 interface CopyButtonProps {
-  value: string
+  // A function defers building large log payloads until the user actually copies.
+  value: string | (() => string)
   label: string
   className?: string
   showLabel?: boolean
@@ -15,16 +16,19 @@ export function CopyButton({ value, label, className, showLabel = false }: CopyB
   const [copied, setCopied] = useState(false)
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const { toast } = useToastContext()
+  // Deferred values are rebuilt as logs stream in; resetting on every parent
+  // render would clear the copied state before the user sees it.
+  const text = typeof value === "string" ? value : undefined
 
   useEffect(() => {
     setCopied(false)
     clearTimeout(timeout.current)
     return () => clearTimeout(timeout.current)
-  }, [value])
+  }, [text])
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(value)
+      await navigator.clipboard.writeText(typeof value === "function" ? value() : value)
       clearTimeout(timeout.current)
       setCopied(true)
       timeout.current = setTimeout(() => setCopied(false), 2000)

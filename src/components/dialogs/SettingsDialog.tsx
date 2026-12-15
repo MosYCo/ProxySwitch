@@ -64,7 +64,7 @@ export function SettingsDialog({ open, onOpenChange, projects, onSaved }: { open
       const settings = { ...view.settings, proxy: options, health: { ...view.settings.health, expected_statuses: codes }, logs: { ...view.settings.logs, ignored_paths: ignored.split("\n").map((v) => v.trim()).filter(Boolean), redacted_query_params: redacted.split(/[,，\s]+/).filter(Boolean) } }
       const applied = await settingsApi.update(view.admin, settings)
       onSaved(); await load()
-      toast({ title: "设置已保存", description: applied ? "代理参数已应用；启动相关设置将在下次启动时使用" : "代理参数将在下次启动 Caddy 时生效", variant: "success" })
+      toast({ title: "设置已保存", description: applied ? "代理参数已应用；启动相关设置将在下次启动时使用" : "仅本地设置已更新，未改动运行配置；其余参数将在下次启动 Caddy 时生效", variant: "success" })
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) } finally { setSaving(false) }
   }
   const active = tabs.find((item) => item.id === tab)!
@@ -100,7 +100,7 @@ export function SettingsDialog({ open, onOpenChange, projects, onSaved }: { open
             </TabsContent>
             <TabsContent value="proxy" forceMount hidden={tab !== "proxy"}><ProxyEditor ref={proxy} initialValue={savedView?.settings.proxy} onEdited={() => setProxyDirty(true)} /></TabsContent>
             <TabsContent value="caddy" forceMount hidden={tab !== "caddy"} className="space-y-5">
-              <SettingField label="管理地址" description="正在运行时立即切换，停止时保存供下次启动使用。"><Input {...inputBehavior} aria-label="Caddy 管理地址" value={view.admin} onChange={(event) => setView({ ...view, admin: event.target.value })} placeholder="localhost:2019" className="font-mono" /></SettingField>
+              <SettingField label="管理地址" description="正在运行时立即切换，停止时保存供下次启动使用。外部实例默认只读，写入完整运行配置前会要求逐次确认目标与替换范围。"><Input {...inputBehavior} aria-label="Caddy 管理地址" value={view.admin} onChange={(event) => setView({ ...view, admin: event.target.value })} placeholder="localhost:2019" className="font-mono" /></SettingField>
               <SettingField label="引擎日志级别" description="控制 Caddy 运行日志的详细程度，请求记录独立采集。"><SettingSelect label="Caddy 日志级别" value={settings.logs.caddy_level} onValueChange={(next) => update("logs", { ...settings.logs, caddy_level: next as AppSettings["logs"]["caddy_level"] })} options={[{ value: "DEBUG", label: "DEBUG · 调试", description: "详细输出，适合排查问题" }, { value: "INFO", label: "INFO · 信息", description: "常规运行信息、警告与错误" }, { value: "WARN", label: "WARN · 警告", description: "仅记录警告与错误" }, { value: "ERROR", label: "ERROR · 错误", description: "仅记录错误" }]} /></SettingField>
               <SettingSwitch label="意外退出后自动重启" description="只恢复本应用托管的进程；手动停止后保持停止。稳定运行一分钟后重置恢复次数。" value={settings.caddy.auto_restart} onChange={(value) => update("caddy", { ...settings.caddy, auto_restart: value })} />
               <SettingNumber label="最多自动重试次数" min={1} max={10} value={settings.caddy.restart_attempts} onChange={(v) => update("caddy", { ...settings.caddy, restart_attempts: v ?? 0 })} />

@@ -7,6 +7,8 @@ export interface Environment {
   addr: string
   desc: string
   insecure_skip_verify?: boolean
+  /** Explicitly marked; never inferred from the environment name. */
+  protected?: boolean
 }
 
 export interface Project {
@@ -18,6 +20,8 @@ export interface Project {
   name: string
   listen: string
   enabled: boolean
+  /** Leads the tray quick-switch menu; local display preference only. */
+  pinned?: boolean
   path_prefix?: boolean
   strip_prefix?: boolean
   desc: string
@@ -30,12 +34,31 @@ export interface ProjectActivation {
   applied: boolean
 }
 
+export interface SwitchOutcome {
+  project: string
+  from: string
+  to: string
+  applied: boolean
+}
+
+export interface SwitchRecord {
+  project: string
+  from: string
+  to: string
+  at: string
+  result: "applied" | "saved"
+}
+
 export interface ProjectStatus {
   name: string
   listen: string
   enabled: boolean
   current_env: string
   backend_addr: string
+  route_path?: string | null
+  strip_prefix?: boolean
+  rewrite_prefix?: string | null
+  route_status: "matched" | "unmatched" | "unknown"
 }
 
 export interface HealthStatus {
@@ -59,6 +82,20 @@ export type LogSource = "runtime" | "caddy"
 export interface LogClearResult {
   source: LogSource | null
   through_id: number
+}
+
+export interface LogCursors {
+  runtime: number
+  caddy: number
+}
+
+export interface LogPage {
+  entries: LogEntry[]
+  latest_id: number
+  earliest_id: number | null
+  capacity: number
+  cleared_through: LogCursors
+  has_more: boolean
 }
 
 export interface CaddyStatus {
@@ -102,5 +139,20 @@ export interface AppSettings {
   proxy: ProxyOptions
 }
 export interface SettingsView { admin: string; settings: AppSettings; autostart_supported: boolean; backup_dir: string }
-export interface ImportPreview { projects: string[]; replaced: string[] }
+export interface RoutePreview {
+  matched: boolean
+  prefix: string | null
+  forward_path: string
+  backend_url: string
+  host_header: string
+  note: string
+}
+export interface ImportProjectChange {
+  name: string
+  status: "new" | "replaced"
+  added_envs: string[]
+  removed_envs: string[]
+  changed_envs: string[]
+}
+export interface ImportPreview { projects: string[]; replaced: string[]; changes: ImportProjectChange[]; removed_if_replace: string[] }
 export interface BackupInfo { id: string; projects: number }

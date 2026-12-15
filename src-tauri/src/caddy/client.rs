@@ -1,3 +1,4 @@
+#[cfg(test)]
 use crate::model::Config;
 use anyhow::{Context, Result};
 use reqwest::Client as HttpClient;
@@ -34,16 +35,24 @@ impl Client {
         }
     }
 
+    #[cfg(test)]
     pub async fn load_config(&self, config: &Config) -> Result<()> {
-        let caddy_config = super::generate_caddy_config(config);
-        self.load_json_config(&caddy_config).await
+        self.post_config(&self.admin_url(), &super::generate_caddy_config(config))
+            .await
     }
 
+    #[cfg(test)]
     pub async fn load_json_config(&self, config: &serde_json::Value) -> Result<()> {
         self.post_config(&self.admin_url(), config).await
     }
 
-    async fn post_config(&self, admin_url: &str, config: &serde_json::Value) -> Result<()> {
+    // A write always names the endpoint checked for this transaction. Never follow
+    // a changed client setting (or an HTTP redirect) for a load or rollback.
+    pub(crate) async fn post_config(
+        &self,
+        admin_url: &str,
+        config: &serde_json::Value,
+    ) -> Result<()> {
         let url = format!("{}/load", admin_url);
         let resp = self
             .http
@@ -62,23 +71,28 @@ impl Client {
     }
 
     pub async fn get_config(&self) -> Result<serde_json::Value> {
-        let url = format!("{}/config/", self.admin_url());
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .with_context(|| format!("failed to reach Caddy at {}", url))?;
+        self.snapshot(&self.admin_url())
+            .await?
+            .context("管理接口不可达")
+    }
 
-        if !resp.status().is_success() {
-            anyhow::bail!("Caddy returned status {}", resp.status());
+    // No successful response means offline. A successful but unreadable response
+    // is not a safe snapshot and must never authorize a write or offline fallback.
+    pub(crate) async fn snapshot(&self, target: &str) -> Result<Option<serde_json::Value>> {
+        let Ok(response) = self.http.get(format!("{target}/config/")).send().await else {
+            return Ok(None);
+        };
+        if !response.status().is_success() {
+            return Ok(None);
         }
-
-        let config = resp
-            .json()
+        let config = response
+            .json::<serde_json::Value>()
             .await
-            .map_err(|e| anyhow::anyhow!("failed to parse Caddy config: {}", e))?;
-        Ok(config)
+            .context("无法读取 Caddy 运行配置")?;
+        if !config.is_object() {
+            anyhow::bail!("Caddy 运行配置格式无效");
+        }
+        Ok(Some(config))
     }
 
     pub async fn health_check(&self) -> Result<()> {
@@ -107,7 +121,7 @@ impl Client {
     }
 }
 
-fn normalize_admin_url(url: &str) -> String {
+pub(crate) fn normalize_admin_url(url: &str) -> String {
     let url = url.trim();
     if url.is_empty() {
         return "http://localhost:2019".to_string();
