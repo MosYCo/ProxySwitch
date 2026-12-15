@@ -14,6 +14,10 @@ export function useProjects() {
   const { toast } = useToastContext()
   const projectRequest = useRef(0)
   const healthRequest = useRef(0)
+  // health-updated is authoritative. Bumping this on every accepted push makes
+  // any get_health_status call started before the push discard its response,
+  // even if no newer query has started (the sequence alone cannot see a push).
+  const healthGeneration = useRef(0)
 
   const fetchProjects = useCallback(async () => {
     const request = ++projectRequest.current
@@ -33,9 +37,12 @@ export function useProjects() {
 
   const fetchHealth = useCallback(async () => {
     const request = ++healthRequest.current
+    const generation = healthGeneration.current
     try {
       const data = await healthApi.getAll()
-      if (request === healthRequest.current) setHealthStatuses(data && typeof data === "object" ? data : {})
+      if (request === healthRequest.current && generation === healthGeneration.current) {
+        setHealthStatuses(data && typeof data === "object" ? data : {})
+      }
     } catch (err) {
       console.error("获取健康状态失败:", err)
     }
@@ -43,8 +50,13 @@ export function useProjects() {
 
   // health-updated already carries the complete result map; using it avoids a
   // second get_health_status round trip for every config change and switch.
+  // It also invalidates queries that were already in flight when it arrived:
+  // accepting their older snapshot would roll the window back to a stale
+  // healthy/unhealthy result and an older check time.
   const applyHealth = useCallback((data: unknown) => {
-    if (data && typeof data === "object") setHealthStatuses(data as Record<string, Record<string, HealthStatus>>)
+    if (!data || typeof data !== "object") return
+    healthGeneration.current++
+    setHealthStatuses(data as Record<string, Record<string, HealthStatus>>)
   }, [])
 
   // Apply the saved selection immediately. The authoritative list refresh is
