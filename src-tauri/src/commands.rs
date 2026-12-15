@@ -251,6 +251,10 @@ pub(crate) async fn perform_switch(
     confirmed_protected_addr: Option<&str>,
     external_write_token: Option<String>,
 ) -> Result<SwitchOutcome, String> {
+    // The confirmation check and the commit share one config-operation lock, so
+    // an environment edit cannot change the protected flag or backend address
+    // between the check and the switch. The history "from" is equally exact.
+    let operation_guard = state.config_operation.lock().await;
     let (from, addr, protected) = {
         let store = state.store.read().await;
         let project_config = store
@@ -273,10 +277,11 @@ pub(crate) async fn perform_switch(
     // config-changed event here made the window refetch every setting and
     // health map in addition to environment-switched; the checker is already
     // woken by submit, so the dedicated event is the single refresh trigger.
-    let (config, applied) = configuration::submit_with_token(
+    let (config, applied) = configuration::submit_locked(
         state,
         Change::SwitchEnvironment(project.to_string(), environment.to_string()),
         external_write_token,
+        false,
     )
     .await
     .map_err(|error| {
@@ -284,6 +289,7 @@ pub(crate) async fn perform_switch(
         state.logger.warn("system", &message);
         message
     })?;
+    drop(operation_guard);
     let project_config = &config.projects[project];
     let backend = project_config.environments[environment].addr.clone();
     state.logger.info(

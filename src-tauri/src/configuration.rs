@@ -268,6 +268,18 @@ pub(crate) async fn submit_with_startup(
     startup_side_effect: bool,
 ) -> Result<(Config, bool)> {
     let _operation = state.config_operation.lock().await;
+    submit_locked(state, change, token, startup_side_effect).await
+}
+
+// The caller must hold `config_operation`. This lets a command inspect the same
+// locked snapshot it later writes (for example a protected switch confirmation)
+// without a concurrent edit slipping in between the check and the commit.
+pub(crate) async fn submit_locked(
+    state: &AppState,
+    change: Change,
+    token: Option<String>,
+    startup_side_effect: bool,
+) -> Result<(Config, bool)> {
     let store = state.store.write().await;
     let previous = store.get_config().clone();
     let mut next = change.clone().prepare(&previous)?;

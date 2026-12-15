@@ -2351,3 +2351,85 @@ async fn protected_and_pinned_flags_persist_as_local_preferences() {
     assert!(reopened.get_project("demo").unwrap().pinned);
     assert_no_writes(&endpoint);
 }
+
+#[tokio::test]
+async fn protected_confirmation_is_checked_under_the_same_lock_as_the_switch() {
+    let endpoint = server(|_| (503, json!({"error": "offline"}))).await;
+    let (app, _dir) = app(&endpoint, protected_projects());
+    let state = app.state::<AppState>();
+    let operation = state.config_operation.lock().await;
+    let switch = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some("http://staging.invalid:3001".into()),
+        None,
+    );
+    tokio::pin!(switch);
+    tokio::select! {
+        biased;
+        result = &mut switch => panic!("unexpected completion: {:?}", result),
+        _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+    }
+    {
+        let mut config = state.store.read().await.get_config().clone();
+        config
+            .projects
+            .get_mut("demo")
+            .unwrap()
+            .environments
+            .get_mut("staging")
+            .unwrap()
+            .addr = "http://different-production.invalid:4444".into();
+        state.store.write().await.replace_config(config).unwrap();
+    }
+    drop(operation);
+    let error = switch.await.unwrap_err();
+    assert!(error.contains("PROTECTED_SWITCH"), "{error}");
+    let marker: Value =
+        serde_json::from_str(error.strip_prefix("PROTECTED_SWITCH:").unwrap()).unwrap();
+    assert_eq!(marker["addr"], "http://different-production.invalid:4444");
+    let config = state.store.read().await.get_config().clone();
+    assert_eq!(config.projects["demo"].current, "dev");
+    assert!(commands::list_switch_history(app.state(), None, None)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn protection_added_while_a_switch_waits_still_requires_confirmation() {
+    let endpoint = server(|_| (503, json!({"error": "offline"}))).await;
+    let (app, _dir) = app(&endpoint, projects());
+    let state = app.state::<AppState>();
+    let operation = state.config_operation.lock().await;
+    let switch =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None);
+    tokio::pin!(switch);
+    tokio::select! {
+        biased;
+        result = &mut switch => panic!("unexpected completion: {:?}", result),
+        _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+    }
+    {
+        let mut config = state.store.read().await.get_config().clone();
+        config
+            .projects
+            .get_mut("demo")
+            .unwrap()
+            .environments
+            .get_mut("staging")
+            .unwrap()
+            .protected = true;
+        state.store.write().await.replace_config(config).unwrap();
+    }
+    drop(operation);
+    let error = switch.await.unwrap_err();
+    assert!(error.contains("PROTECTED_SWITCH"), "{error}");
+    let config = state.store.read().await.get_config().clone();
+    assert_eq!(config.projects["demo"].current, "dev");
+    assert!(commands::list_switch_history(app.state(), None, None)
+        .await
+        .unwrap()
+        .is_empty());
+}
