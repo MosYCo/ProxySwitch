@@ -1,5 +1,5 @@
 import { Label } from "@/components/ui/label"
-import { ArrowRight, Check, Info, Loader2, Pause, Pencil, Play, Plus, RefreshCw, ScrollText } from "lucide-react"
+import { ArrowRight, Check, Info, Loader2, Pause, Pencil, Pin, Play, Plus, RefreshCw, ScrollText } from "lucide-react"
 import { EntityIcon } from "@/components/EntityIcon"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -16,6 +16,7 @@ interface ProjectToolbarProps {
   state: ProjectState
   onEditProject: () => void
   onViewRequests: () => void
+  onTogglePinned: () => void
   onRestartProxy: () => void
   restartingProxy?: boolean
   isCaddyActive: boolean
@@ -30,7 +31,7 @@ interface ProjectToolbarProps {
   disabled?: boolean
 }
 
-export function ProjectToolbar({ project, state, onEditProject, onViewRequests, onRestartProxy, restartingProxy = false, isCaddyActive, statusKnown, canStartCaddy, startingCaddy, onStartCaddy, onAddEnvironment, onChooseEnvironment, onEnabledChange, changingEnabled = false, disabled = false }: ProjectToolbarProps) {
+export function ProjectToolbar({ project, state, onEditProject, onViewRequests, onTogglePinned, onRestartProxy, restartingProxy = false, isCaddyActive, statusKnown, canStartCaddy, startingCaddy, onStartCaddy, onAddEnvironment, onChooseEnvironment, onEnabledChange, changingEnabled = false, disabled = false }: ProjectToolbarProps) {
   const activeEnvironment = project.environments?.[project.current]
   const running = state === "running"
   const statusText = projectStateLabels[state]
@@ -60,6 +61,9 @@ export function ProjectToolbar({ project, state, onEditProject, onViewRequests, 
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <Button variant="outline" size="sm" onClick={onViewRequests}><ScrollText className="size-3.5" />查看请求</Button>
+          <Button variant="ghost" size="sm" className={project.pinned ? "text-primary" : "text-muted-foreground"} onClick={onTogglePinned} disabled={busy} title={project.pinned ? "从托盘快捷菜单移除" : "固定在托盘快捷菜单前列"} aria-pressed={!!project.pinned}>
+            <Pin className={cn("size-3.5", project.pinned && "fill-current")} />{project.pinned ? "已固定到托盘" : "固定到托盘"}
+          </Button>
           <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onEditProject} disabled={busy}><Pencil className="size-3.5" />编辑项目</Button>
           <Button variant="ghost" size="sm" className="text-muted-foreground" title="重新应用所有已启用项目的配置，通常无需手动操作" onClick={onRestartProxy} disabled={busy || !isCaddyActive || !statusKnown}>
             {restartingProxy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}{restartingProxy ? "重载中" : "重载配置"}

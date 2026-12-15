@@ -19,11 +19,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { CopyButton } from "@/components/CopyButton"
 import { RequestLog } from "@/components/RequestLog"
+import { VirtualList } from "@/components/VirtualList"
 import { useToastContext } from "@/contexts/ToastContext"
 import { useLogEntries } from "@/hooks/useLogEntries"
-import { filterLogs, formatLogText, groupLogs, isProblemLog, isRoutineLog, logData, logSource, proxyRequest } from "@/lib/logPresentation"
+import { filterLogs, formatLogText, groupLogs, isProblemLog, isRoutineLog, logData, logSource, proxyRequest, type LogGroup } from "@/lib/logPresentation"
 import { hasProxyRoute } from "@/lib/projectRouting"
 import { cn } from "@/lib/utils"
+
+const groupKey = (group: LogGroup) => group.key
 
 interface LogViewerProps {
   settings: AppSettings
@@ -102,7 +105,7 @@ function LogStream({ source, entries, externalCaddy, clearing, onClear, limit }:
     <div className="flex items-start justify-between gap-3 px-4 py-4">
       <div className="min-w-0"><h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold">{caddy ? <Terminal className="size-4 text-primary" /> : <Activity className="size-4 text-primary" />}{title}<span className="text-xs font-normal tabular-nums text-muted-foreground">{filtered.length} 条</span>{problemCount > 0 && <Toggle variant="outline" size="sm" pressed={level === "problems"} onPressedChange={pressed => setLevel(pressed ? "problems" : "all")} className="text-warning">{problemCount} 条异常</Toggle>}</h3><p className="mt-1.5 text-xs leading-5 text-muted-foreground">{caddy ? "引擎启停、配置加载、上游错误与原始输出" : "软件启停、项目变更、后端异常与恢复"}</p></div>
       <div className="flex shrink-0 items-center gap-1">
-        {filtered.length > 0 && <CopyButton value={filtered.map(formatLogText).join("\n\n")} label={`复制当前显示的${title}`} />}
+        {filtered.length > 0 && <CopyButton value={() => filtered.map(formatLogText).join("\n\n")} label={`复制当前显示的${title}`} />}
         <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" onClick={() => setClearOpen(true)} disabled={sourceEntries.length === 0 || clearing} aria-label={`清空${title}面板`} title="仅清空面板缓存，保留磁盘日志"><Trash2 className="size-3.5" /></Button>
       </div>
     </div>
@@ -115,18 +118,17 @@ function LogStream({ source, entries, externalCaddy, clearing, onClear, limit }:
     {caddy && externalCaddy && <p className="border-t bg-warning/5 px-4 py-3 text-xs leading-5 text-warning">当前连接外部 Caddy，应用无法读取该进程的输出。请到外部服务查看日志。</p>}
 
     <ScrollArea ref={scrollRoot} className="h-[calc(100dvh-460px)] min-h-[300px] border-t bg-muted/10" onScrollCapture={(event) => { const target = event.target as HTMLElement; if (target.hasAttribute("data-radix-scroll-area-viewport") && target.scrollHeight - target.scrollTop - target.clientHeight > 32) setFollow(false) }}>
-      {groups.length === 0 ? <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 px-6 py-8 text-center"><Terminal className="mb-2 size-6 text-muted-foreground/40" /><p className="text-sm">{filteredOut ? "没有匹配的记录" : sourceEntries.length && !showRoutine ? "暂无关键事件" : "暂无记录"}</p><p className="max-w-xs text-xs leading-5 text-muted-foreground">{filteredOut ? "试试其他关键词或日志级别。" : routineCount && !showRoutine ? `已收起 ${routineCount} 条例行或调试记录，可打开上方开关查看。` : caddy ? "引擎启动和代理请求产生后，日志会出现在这里。" : "软件启停、配置变更和后端状态变化会记录在这里。"}</p>{filteredOut && <Button variant="link" size="sm" onClick={() => { setQuery(""); setLevel("all") }}>清除筛选</Button>}</div> : <div className="divide-y divide-border/60 px-4">
-        {groups.map(({ key, log, firstTimestamp, count }) => {
-          const data = logData(log)
-          const module = typeof data.logger === "string" ? data.logger : null
-          const message = module && log.message.startsWith(`[${module}] `) ? log.message.slice(module.length + 3) : log.message
-          return <article key={key} className="py-3" aria-label={`${log.level} ${log.message}`}>
-            <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]"><time dateTime={log.timestamp} title={new Date(log.timestamp).toLocaleString("zh-CN")} className="tabular-nums text-muted-foreground">{formatTime(log.timestamp)}</time><span className={cn("font-semibold", levelTone[log.level])}>{log.level}</span><span className="break-all text-muted-foreground">{module || categoryLabels[log.category] || log.category}</span>{count > 1 && <Badge variant="secondary" className="px-1.5 py-0 text-[10px]" title={`首次 ${formatTime(firstTimestamp)}，最近 ${formatTime(log.timestamp)}`}>重复 {count} 次</Badge>}</div>
-            <p className={cn("select-text break-words text-[13px] leading-6 [overflow-wrap:anywhere]", caddy && "font-mono text-xs", log.level === "ERROR" && "text-destructive")}>{message}</p>
-            {log.data !== undefined && <DetailsSection variant="inline" className="mt-2" title={count > 1 ? "查看最近一次的原始记录" : "查看原始记录"}><pre className="max-h-56 select-text overflow-auto rounded-lg border bg-card p-3 text-[11px] leading-5 text-muted-foreground">{JSON.stringify(log.data, null, 2)}</pre></DetailsSection>}
-          </article>
-        })}
-      </div>}
+      {groups.length === 0 ? <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 px-6 py-8 text-center"><Terminal className="mb-2 size-6 text-muted-foreground/40" /><p className="text-sm">{filteredOut ? "没有匹配的记录" : sourceEntries.length && !showRoutine ? "暂无关键事件" : "暂无记录"}</p><p className="max-w-xs text-xs leading-5 text-muted-foreground">{filteredOut ? "试试其他关键词或日志级别。" : routineCount && !showRoutine ? `已收起 ${routineCount} 条例行或调试记录，可打开上方开关查看。` : caddy ? "引擎启动和代理请求产生后，日志会出现在这里。" : "软件启停、配置变更和后端状态变化会记录在这里。"}</p>{filteredOut && <Button variant="link" size="sm" onClick={() => { setQuery(""); setLevel("all") }}>清除筛选</Button>}</div> : <VirtualList items={groups} getKey={groupKey} estimateSize={112} label={`${title}列表`} renderItem={({ log, firstTimestamp, count }) => {
+        const data = logData(log)
+        const module = typeof data.logger === "string" ? data.logger : null
+        const message = module && log.message.startsWith(`[${module}] `) ? log.message.slice(module.length + 3) : log.message
+        return <article className="border-b border-border/60 px-4 py-3" aria-label={`${log.level} ${log.message}`}>
+          <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]"><time dateTime={log.timestamp} title={new Date(log.timestamp).toLocaleString("zh-CN")} className="tabular-nums text-muted-foreground">{formatTime(log.timestamp)}</time><span className={cn("font-semibold", levelTone[log.level])}>{log.level}</span><span className="break-all text-muted-foreground">{module || categoryLabels[log.category] || log.category}</span>{count > 1 && <Badge variant="secondary" className="px-1.5 py-0 text-[10px]" title={`首次 ${formatTime(firstTimestamp)}，最近 ${formatTime(log.timestamp)}`}>重复 {count} 次</Badge>}</div>
+          <p className={cn("select-text break-words text-[13px] leading-6 [overflow-wrap:anywhere]", caddy && "font-mono text-xs", log.level === "ERROR" && "text-destructive")}>{message}</p>
+          {log.data !== undefined && <DetailsSection variant="inline" className="mt-2" title={count > 1 ? "查看最近一次的原始记录" : "查看原始记录"}><pre className="max-h-56 select-text overflow-auto rounded-lg border bg-card p-3 text-[11px] leading-5 text-muted-foreground">{JSON.stringify(log.data, null, 2)}</pre></DetailsSection>}
+        </article>
+      }} />}
+
     </ScrollArea>
     <div className="mt-auto flex flex-wrap items-center gap-2 border-t px-4 py-2.5 text-[11px] leading-5 text-muted-foreground"><span>当前会话 · 最近 {sourceEntries.length} / {limit} 条</span>{!showRoutine && routineCount > 0 && <span className="ml-auto">已收起例行记录 {routineCount} 条</span>}</div>
 

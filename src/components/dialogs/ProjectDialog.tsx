@@ -151,6 +151,7 @@ export function ProjectDialog({
         desc: desc.trim(),
         icon,
         enabled,
+        pinned: project?.pinned ?? false,
         path_prefix: pathPrefix,
         strip_prefix: pathPrefix && stripPrefix,
         route_prefix: routePrefix.trim() || null,

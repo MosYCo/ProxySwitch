@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { projectApi, envApi, proxyApi, healthApi } from "@/api"
-import type { Project, Environment, HealthStatus } from "@/api"
+import type { Project, Environment, HealthStatus, SwitchOutcome } from "@/api"
 import { useToastContext } from "@/contexts/ToastContext"
 import { errorMessage } from "@/lib/errors"
 
@@ -39,6 +39,19 @@ export function useProjects() {
     } catch (err) {
       console.error("获取健康状态失败:", err)
     }
+  }, [])
+
+  // health-updated already carries the complete result map; using it avoids a
+  // second get_health_status round trip for every config change and switch.
+  const applyHealth = useCallback((data: unknown) => {
+    if (data && typeof data === "object") setHealthStatuses(data as Record<string, Record<string, HealthStatus>>)
+  }, [])
+
+  // Apply the saved selection immediately. The authoritative list refresh is
+  // event-driven; this keeps the current card correct even if that event is
+  // briefly missed and the coordinator's final refresh is still queued.
+  const applySwitchOutcome = useCallback((outcome: SwitchOutcome) => {
+    setProjects((current) => current.map((project) => project.name === outcome.project ? { ...project, current: outcome.to } : project))
   }, [])
 
   const checkHealth = useCallback(async () => {
@@ -182,23 +195,24 @@ export function useProjects() {
     [fetchProjects, toast]
   )
 
-  // 切换环境
+  // 切换环境。错误交给调用方：受保护环境的确认标记需要先打开对话框，
+  // 而不是被这里的错误提示吞掉。
   const switchEnvironment = useCallback(
-    async (projectName: string, envName: string) => {
-      try {
-        await proxyApi.switchEnv(projectName, envName)
-        await fetchProjects()
-        const enabled = projects.find((project) => project.name === projectName)?.enabled
-        toast({ title: enabled ? "环境已切换" : "环境已选择", description: enabled ? `已选择 ${envName}，正在重新核实实际转发路由` : `已选择 ${envName}，启用项目后生效`, variant: "success" })
-        return true
-      } catch (err) {
-        const msg = errorMessage(err, "切换环境失败")
-        setError(msg)
-        toast({ title: "切换失败", description: msg, variant: "destructive" })
-        return false
-      }
+    async (projectName: string, envName: string, confirmedProtectedAddr?: string) => {
+      // The environment-switched event drives one coordinated refresh. A
+      // second list_projects call here duplicated that refresh.
+      const outcome = await proxyApi.switchEnv(projectName, envName, confirmedProtectedAddr)
+      const enabled = projects.find((project) => project.name === projectName)?.enabled
+      toast({
+        title: enabled ? "环境已切换" : "环境已选择",
+        description: outcome.applied
+          ? enabled ? `已选择 ${envName}，正在重新核实实际转发路由` : `已选择 ${envName}，启用项目后生效`
+          : `已保存 ${envName} 的选择，启动引擎后生效`,
+        variant: "success",
+      })
+      return outcome
     },
-    [fetchProjects, projects, toast]
+    [projects, toast]
   )
 
   return {
@@ -217,9 +231,11 @@ export function useProjects() {
     deleteEnvironment,
     // 代理操作
     switchEnvironment,
+    applySwitchOutcome,
     // 刷新
     refresh: fetchProjects,
     refreshHealth: fetchHealth,
+    applyHealth,
     checkHealth,
   }
 }

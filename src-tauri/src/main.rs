@@ -12,8 +12,10 @@ mod settings;
 #[cfg(test)]
 mod stability_tests;
 mod store;
+mod switch_history;
 #[cfg(test)]
 mod test_support;
+mod tray;
 mod updater;
 mod validation;
 
@@ -21,7 +23,7 @@ use std::sync::Arc;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager,
+    Emitter, Listener, Manager,
 };
 use tokio::sync::{Mutex, RwLock};
 
@@ -47,12 +49,12 @@ pub struct AppState {
     pub config_operation: Mutex<()>,
     pub pending_write: tokio::sync::Mutex<Option<configuration::PendingWrite>>,
     pub stale_write: tokio::sync::Mutex<Option<configuration::StaleWrite>>,
+    pub switch_history: Arc<RwLock<switch_history::SwitchHistory>>,
+    pub tray_menu: std::sync::Mutex<tray::TrayMenuState>,
+    pub tray_refresh: tokio::sync::Mutex<()>,
 }
 
-const TRAY_SHOW_ID: &str = "tray_show";
-const TRAY_QUIT_ID: &str = "tray_quit";
-
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         window.show().ok();
         window.unminimize().ok();
@@ -60,7 +62,7 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn quit_app(app: AppHandle) {
+pub(crate) fn quit_app(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         {
             let state = app.state::<AppState>();
@@ -74,6 +76,7 @@ fn quit_app(app: AppHandle) {
             } else {
                 state.logger.info("system", "应用正在退出");
             }
+            state.logger.flush();
         }
 
         app.exit(0);
@@ -142,6 +145,14 @@ fn main() {
                 ),
             );
 
+            // Switch history is independent of configuration backups. A read
+            // failure starts from an empty history instead of blocking startup.
+            let (switch_history, history_warning) =
+                switch_history::SwitchHistory::load(config_dir.join("switch-state.json"));
+            if let Some(warning) = history_warning {
+                logger.warn("system", &warning);
+            }
+
             // Create app state
             let state = AppState {
                 app_handle: app.handle().clone(),
@@ -153,12 +164,15 @@ fn main() {
                 config_operation: Mutex::new(()),
                 pending_write: tokio::sync::Mutex::new(None),
                 stale_write: tokio::sync::Mutex::new(None),
+                switch_history: Arc::new(RwLock::new(switch_history)),
+                tray_menu: std::sync::Mutex::new(tray::TrayMenuState::default()),
+                tray_refresh: tokio::sync::Mutex::new(()),
             };
 
             app.manage(state);
 
-            let show_item = MenuItemBuilder::with_id(TRAY_SHOW_ID, "显示主窗口").build(app)?;
-            let quit_item = MenuItemBuilder::with_id(TRAY_QUIT_ID, "退出").build(app)?;
+            let show_item = MenuItemBuilder::with_id(tray::SHOW_ID, "显示主窗口").build(app)?;
+            let quit_item = MenuItemBuilder::with_id(tray::QUIT_ID, "退出").build(app)?;
             let tray_menu = MenuBuilder::new(app)
                 .item(&show_item)
                 .separator()
@@ -167,11 +181,7 @@ fn main() {
 
             if let Some(tray) = app.tray_by_id("main") {
                 tray.set_menu(Some(tray_menu))?;
-                tray.on_menu_event(|app, event| match event.id().as_ref() {
-                    TRAY_SHOW_ID => show_main_window(app),
-                    TRAY_QUIT_ID => quit_app(app.clone()),
-                    _ => {}
-                });
+                tray.on_menu_event(|app, event| tray::handle_menu_id(app, event.id().as_ref()));
                 tray.on_tray_icon_event(|tray, event| match event {
                     TrayIconEvent::Click {
                         button: MouseButton::Left,
@@ -194,11 +204,7 @@ fn main() {
                             .unwrap_or(env!("CARGO_PKG_NAME")),
                     )
                     .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id().as_ref() {
-                        TRAY_SHOW_ID => show_main_window(app),
-                        TRAY_QUIT_ID => quit_app(app.clone()),
-                        _ => {}
-                    })
+                    .on_menu_event(|app, event| tray::handle_menu_id(app, event.id().as_ref()))
                     .on_tray_icon_event(|tray, event| match event {
                         TrayIconEvent::Click {
                             button: MouseButton::Left,
@@ -217,6 +223,19 @@ fn main() {
                 }
 
                 tray_builder.build(app)?;
+            }
+
+            // The menu is rebuilt from the same store, engine state and history
+            // the window reads, so tray labels cannot drift from the dashboard.
+            tray::schedule_refresh(app.handle());
+            for event in [
+                events::CONFIG_CHANGED,
+                events::CADDY_STATUS_CHANGED,
+                events::ENVIRONMENT_SWITCHED,
+                events::SWITCH_HISTORY_CHANGED,
+            ] {
+                let tray_app = app.handle().clone();
+                app.listen(event, move |_| tray::schedule_refresh(&tray_app));
             }
 
             // Start Caddy sidecar
@@ -255,12 +274,19 @@ fn main() {
                     let state = recovery_app.state::<AppState>();
                     let _operation = state.config_operation.lock().await;
                     let config = state.store.read().await.get_config().clone();
+                    let was_running = state.caddy_manager.read().await.is_running();
                     state
                         .caddy_manager
                         .write()
                         .await
                         .recover_if_needed(state.logger.clone(), &config)
                         .await;
+                    // A crash (or an exhausted recovery budget) must reach the
+                    // tray as well; otherwise its labels outlive the dashboard.
+                    let is_running = state.caddy_manager.read().await.is_running();
+                    if was_running != is_running {
+                        state.app_handle.emit(events::CADDY_STATUS_CHANGED, ()).ok();
+                    }
                 }
             });
 
@@ -292,12 +318,14 @@ fn main() {
             commands::update_environment,
             commands::delete_environment,
             commands::switch_environment,
+            commands::list_switch_history,
             commands::restart_proxy,
             commands::get_proxy_status,
             commands::resolve_external_write,
             commands::get_health_status,
             commands::force_health_check,
             commands::get_logs,
+            commands::get_logs_page,
             commands::get_logs_by_level,
             commands::get_logs_by_category,
             commands::clear_logs,

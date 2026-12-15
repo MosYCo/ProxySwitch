@@ -6,6 +6,9 @@ pub const HEALTH_CHANGED: &str = "health-changed";
 pub const LOG_CREATED: &str = "log-created";
 pub const LOGS_CLEARED: &str = "logs-cleared";
 pub const CADDY_STATUS_CHANGED: &str = "caddy-status-changed";
+pub const SWITCH_HISTORY_CHANGED: &str = "switch-history-changed";
+pub const TRAY_SWITCH_REQUESTED: &str = "tray-switch-requested";
+pub const TRAY_SWITCH_FAILED: &str = "tray-switch-failed";
 
 #[cfg(test)]
 mod tests {
@@ -25,6 +28,9 @@ mod tests {
             LOG_CREATED,
             LOGS_CLEARED,
             CADDY_STATUS_CHANGED,
+            SWITCH_HISTORY_CHANGED,
+            TRAY_SWITCH_REQUESTED,
+            TRAY_SWITCH_FAILED,
         ];
         let received = Arc::new(Mutex::new(Vec::new()));
         for (index, name) in names.into_iter().enumerate() {

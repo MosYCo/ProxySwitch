@@ -65,6 +65,7 @@ export function EnvironmentDialog({
   const [desc, setDesc] = useState("")
   const [icon, setIcon] = useState<string | null>(null)
   const [insecureSkipVerify, setInsecureSkipVerify] = useState(true)
+  const [protectedEnvironment, setProtectedEnvironment] = useState(false)
   const [error, setError] = useState("")
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -83,11 +84,13 @@ export function EnvironmentDialog({
       setAddr(environment.addr)
       setDesc(environment.desc || "")
       setInsecureSkipVerify(environment.insecure_skip_verify ?? true)
+      setProtectedEnvironment(environment.protected ?? false)
     } else {
       setName("")
       setAddr("")
       setDesc("")
       setInsecureSkipVerify(true)
+      setProtectedEnvironment(false)
     }
     setError("")
     setIcon(environment?.icon ?? null)
@@ -133,6 +136,7 @@ export function EnvironmentDialog({
         desc: desc.trim(),
         icon,
         insecure_skip_verify: insecureSkipVerify,
+        protected: protectedEnvironment,
         proxy: proxyEditor.current?.read() || {},
         health: healthEditor.current?.read() || {},
       })
@@ -234,6 +238,21 @@ export function EnvironmentDialog({
                 onCheckedChange={setInsecureSkipVerify}
                 disabled={saving || deleting}
                 aria-label="跳过 HTTPS 证书校验"
+              />
+            </Field>
+            <Field orientation="horizontal" data-disabled={saving || deleting || undefined}>
+              <FieldContent>
+                <FieldTitle>标记为受保护环境</FieldTitle>
+                <FieldDescription>
+                  切换到此环境前会再次确认并显示后端地址。默认不保护，也不会按名称自动判断。
+                </FieldDescription>
+              </FieldContent>
+              <Switch
+                id="protected-environment"
+                checked={protectedEnvironment}
+                onCheckedChange={setProtectedEnvironment}
+                disabled={saving || deleting}
+                aria-label="标记为受保护环境"
               />
             </Field>
             <DetailsSection title="环境代理参数" disabled={saving || deleting}><fieldset disabled={saving || deleting} className="space-y-4"><p className="text-xs leading-5 text-muted-foreground">留空继承项目和全局默认，填写后仅对此环境生效。</p><ProxyEditor ref={proxyEditor} initialValue={environment?.proxy} inherited={proxyDefaults} /></fieldset></DetailsSection>

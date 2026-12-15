@@ -333,8 +333,10 @@ test("环境切换后不能用上一次的路由确认结果或成功提示冒�
       if (command === "get_proxy_status") return structuredClone(previous)
       if (command === "list_projects") return structuredClone(projects)
       if (command === "switch_environment") {
-        projects.find(project => project.name === args.project)!.current = args.environment as string
-        return null
+        const project = projects.find(project => project.name === args.project)!
+        const from = project.current
+        project.current = args.environment as string
+        return { project: args.project, from, to: args.environment, applied: true }
       }
       return read(command, args)
     }
@@ -360,7 +362,7 @@ test("外部写入确认绑定本次操作：取消不重试，确认后仅重�
       if (command === "switch_environment") {
         attempts++
         if (attempts === 1) throw `EXTERNAL_WRITE:${JSON.stringify({ token, operation: "切换环境", target: "http://127.0.0.1:2019", current_admin: "localhost:2019", next_admin: "localhost:2019", projects: 2 })}`
-        return null
+        return { project: args.project, from: "development", to: args.environment, applied: true }
       }
       if (command === "resolve_external_write") return null
       return read(command, args)
@@ -383,6 +385,37 @@ test("外部写入确认绑定本次操作：取消不重试，确认后仅重�
   await expect(dialog).toBeVisible()
   await dialog.getByRole("button", { name: "确认写入", exact: true }).click()
   await expect.poll(calls).toEqual(["switch_environment", "resolve_external_write:true", "switch_environment:confirmed"])
+})
+
+test("受保护环境必须确认目标地址，取消不切换且历史可切回", async ({ page }) => {
+  await openProject(page)
+  const development = page.getByRole("region", { name: "环境 development", exact: true })
+  const production = page.getByRole("region", { name: "环境 production", exact: true })
+  await expect(development.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  await expect(production).toContainText("受保护")
+
+  await production.getByRole("button", { name: "确认后切换", exact: true }).click()
+  const dialog = page.getByRole("alertdialog", { name: "切换到受保护环境？" })
+  await expect(dialog).toContainText("storefront")
+  await expect(dialog).toContainText("development → production")
+  await expect(dialog).toContainText("https://api.example.com")
+  await dialog.getByRole("button", { name: "取消", exact: true }).click()
+  await expect(dialog).toBeHidden()
+  // Cancelling performs no switch: production is still inactive.
+  await expect(production.getByRole("button", { name: "确认后切换", exact: true })).toBeVisible()
+  await expect(development.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+
+  await production.getByRole("button", { name: "确认后切换", exact: true }).click()
+  await dialog.getByRole("button", { name: "确认切换", exact: true }).click()
+  await expect(production.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  const history = page.getByRole("region", { name: "切换历史" })
+  await expect(history).toContainText("development")
+  await expect(history).toContainText("production")
+  await expect(history).toContainText("已应用")
+
+  await history.getByRole("button", { name: "切回 development", exact: true }).click()
+  await expect(development.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  await expect(production.getByRole("button", { name: "确认后切换", exact: true })).toBeVisible()
 })
 
 test("较旧的路由轮询结果不能把失联的管理接口重新显示为正在转发", async ({ page }) => {
@@ -448,6 +481,50 @@ test("刷新等待期间旧路由结果立即失效，不继续显示当前转�
   await expect(current).not.toContainText("当前转发", { timeout: 400 })
   await page.waitForTimeout(1100)
   await expect(current).toContainText("配置未生效")
+})
+
+test("切换期间的慢项目快照不会覆盖新选择", async ({ page }) => {
+  await page.addInitScript(() => {
+    type Internals = { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> }
+    let internals: Internals
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => internals,
+      set: (value: Internals) => {
+        const base = value.invoke
+        let calls = 0
+        value.invoke = async (command, args) => {
+          if (command === "list_projects") {
+            calls++
+            ;(window as unknown as { __projectCalls: number }).__projectCalls = calls
+            if (calls === 2) {
+              const snapshot = await base(command, args)
+              ;(window as unknown as { __slowStarted: boolean }).__slowStarted = true
+              return new Promise(resolve => {
+                ;(window as unknown as { __releaseSlow: () => void }).__releaseSlow = () => resolve(snapshot)
+              })
+            }
+          }
+          return base(command, args)
+        }
+        internals = value
+      },
+    })
+  })
+  await page.goto("/docs/preview.html")
+  await expect(page.getByRole("heading", { name: "项目总览", exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as { __slowStarted?: boolean }).__slowStarted))).toBe(true)
+
+  await openProject(page)
+  const staging = page.getByRole("region", { name: "环境 staging", exact: true })
+  await staging.getByRole("button", { name: "切换到此环境", exact: true }).click()
+  await expect(page.getByText("环境已切换", { exact: true }).first()).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __releaseSlow: () => void }).__releaseSlow())
+
+  // The slow snapshot predates the switch; a trailing refresh must replace it.
+  await expect(staging.getByRole("status", { name: "环境使用状态" })).toBeVisible()
+  await expect(page.getByRole("region", { name: "环境 development", exact: true }).getByRole("status", { name: "环境使用状态" })).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __projectCalls?: number }).__projectCalls ?? 0)).toBeGreaterThanOrEqual(3)
 })
 
 test("创建和编辑项目可保存图标并在侧栏与项目页展示", async ({ page }) => {

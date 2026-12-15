@@ -39,6 +39,7 @@ impl Change {
                 project.listen = update.listen;
                 project.desc = update.desc;
                 project.icon = update.icon;
+                project.pinned = update.pinned;
                 project.path_prefix = update.path_prefix;
                 project.strip_prefix = update.strip_prefix;
                 project.route_prefix = update.route_prefix;
@@ -1003,6 +1004,7 @@ mod tests {
                     addr: "http://127.0.0.1:4000".into(),
                     desc: String::new(),
                     insecure_skip_verify: false,
+                    protected: false,
                 },
             );
         store.replace_config(original).unwrap();

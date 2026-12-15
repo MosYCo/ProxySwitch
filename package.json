@@ -23,6 +23,7 @@
     "ui:update": "node scripts/shadcn.mjs update",
     "ui:add": "node scripts/shadcn.mjs add",
     "preview": "vite preview",
+    "perf:measure": "node scripts/measure-perf.mjs",
     "release:notes": "node scripts/release-notes.mjs",
     "release:prepare": "node scripts/prepare-version.mjs",
     "release:github": "node scripts/github-release.mjs",

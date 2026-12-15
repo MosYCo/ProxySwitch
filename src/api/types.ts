@@ -7,6 +7,8 @@ export interface Environment {
   addr: string
   desc: string
   insecure_skip_verify?: boolean
+  /** Explicitly marked; never inferred from the environment name. */
+  protected?: boolean
 }
 
 export interface Project {
@@ -18,6 +20,8 @@ export interface Project {
   name: string
   listen: string
   enabled: boolean
+  /** Leads the tray quick-switch menu; local display preference only. */
+  pinned?: boolean
   path_prefix?: boolean
   strip_prefix?: boolean
   desc: string
@@ -28,6 +32,21 @@ export interface Project {
 export interface ProjectActivation {
   project: Project
   applied: boolean
+}
+
+export interface SwitchOutcome {
+  project: string
+  from: string
+  to: string
+  applied: boolean
+}
+
+export interface SwitchRecord {
+  project: string
+  from: string
+  to: string
+  at: string
+  result: "applied" | "saved"
 }
 
 export interface ProjectStatus {
@@ -63,6 +82,20 @@ export type LogSource = "runtime" | "caddy"
 export interface LogClearResult {
   source: LogSource | null
   through_id: number
+}
+
+export interface LogCursors {
+  runtime: number
+  caddy: number
+}
+
+export interface LogPage {
+  entries: LogEntry[]
+  latest_id: number
+  earliest_id: number | null
+  capacity: number
+  cleared_through: LogCursors
+  has_more: boolean
 }
 
 export interface CaddyStatus {

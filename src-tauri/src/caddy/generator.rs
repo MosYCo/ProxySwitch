@@ -181,6 +181,7 @@ pub(crate) mod tests {
             name: name.into(),
             listen: ":8080".into(),
             enabled: true,
+            pinned: false,
             path_prefix: prefix,
             strip_prefix: prefix,
             desc: String::new(),
@@ -189,6 +190,7 @@ pub(crate) mod tests {
                 "dev".into(),
                 Environment {
                     icon: None,
+                    protected: false,
                     proxy: Default::default(),
                     health: Default::default(),
                     addr: address.into(),
@@ -427,6 +429,7 @@ mod integration_tests {
                 "stage".into(),
                 crate::model::Environment {
                     icon: None,
+                    protected: false,
                     proxy: Default::default(),
                     health: Default::default(),
                     addr: format!("http://{}/stage-api/", backend.address),

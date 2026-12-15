@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { AlertCircle, ArrowLeftRight, Check, CheckCheck, Loader2, Lock, MoreHorizontal, Pencil, Trash2, Zap } from "lucide-react"
+import { AlertCircle, ArrowLeftRight, Check, CheckCheck, Loader2, Lock, MoreHorizontal, Pencil, ShieldCheck, Trash2, Zap } from "lucide-react"
 import type { Environment, HealthStatus } from "@/api"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -71,7 +71,10 @@ export function EnvironmentCard({ name, environment, isActive, projectEnabled = 
       <Card className={cn("relative min-w-0 gap-0 overflow-hidden p-5", isActive ? "border-primary bg-accent/60 ring-1 ring-primary/30" : "border-border bg-card")} role="region" aria-label={`环境 ${name}`} aria-busy={switching || deleting}>
         {isActive && <div className="absolute inset-y-0 left-0 w-1 bg-primary" aria-hidden="true" />}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-          <Badge variant={isActive ? "default" : "outline"}>{isActive ? <Check className="size-3" /> : <span className="size-1.5 rounded-full bg-muted-foreground/50" />}{isActive ? serving ? "正在使用 · 当前转发" : "已选择 · 待生效" : "未使用"}</Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={isActive ? "default" : "outline"}>{isActive ? <Check className="size-3" /> : <span className="size-1.5 rounded-full bg-muted-foreground/50" />}{isActive ? serving ? "正在使用 · 当前转发" : "已选择 · 待生效" : "未使用"}</Badge>
+            {environment.protected && <Badge variant="outline" className="gap-1 border-warning/30 bg-warning/10 text-warning" title="切换到此环境前需要再次确认后端地址"><ShieldCheck className="size-3" />受保护</Badge>}
+          </div>
           {isActive && <span className="text-xs font-medium text-primary">{routeNote}</span>}
         </div>
         <div className="flex items-start gap-3">
@@ -115,9 +118,9 @@ export function EnvironmentCard({ name, environment, isActive, projectEnabled = 
               </div>
               <span className="text-[11px] text-muted-foreground">{!checking ? "健康检查已暂停" : lastCheck ? `${lastCheck} 检查` : "自动检测后端可用性"}</span>
             </div>
-            {isActive ? <div role="status" aria-label="环境使用状态" className="flex items-center gap-2 rounded-lg border border-primary/25 bg-primary/10 px-3 py-2 text-xs font-medium text-primary"><CheckCheck className="size-4" />{serving ? "正在使用" : "已选择 · 待生效"}</div> : <Button variant="outline" onClick={onSwitch} disabled={disabled || switching || !isCaddyActive || !statusKnown} title={!statusKnown ? "正在确认引擎状态" : !isCaddyActive ? "请先启动 Caddy 引擎，再切换环境" : undefined}>
-              {switching ? <Loader2 className="size-3 animate-spin" /> : <ArrowLeftRight className="size-3" />}
-              {switching ? "正在切换" : !statusKnown ? "等待引擎状态" : !isCaddyActive ? "启动引擎后切换" : projectEnabled ? "切换到此环境" : "选择此环境"}
+            {isActive ? <div role="status" aria-label="环境使用状态" className="flex items-center gap-2 rounded-lg border border-primary/25 bg-primary/10 px-3 py-2 text-xs font-medium text-primary"><CheckCheck className="size-4" />{serving ? "正在使用" : "已选择 · 待生效"}</div> : <Button variant="outline" onClick={onSwitch} disabled={disabled || switching || !isCaddyActive || !statusKnown} title={!statusKnown ? "正在确认引擎状态" : !isCaddyActive ? "请先启动 Caddy 引擎，再切换环境" : environment.protected ? "受保护环境：确认前会显示目标后端地址" : undefined}>
+              {switching ? <Loader2 className="size-3 animate-spin" /> : environment.protected ? <ShieldCheck className="size-3" /> : <ArrowLeftRight className="size-3" />}
+              {switching ? "正在切换" : !statusKnown ? "等待引擎状态" : !isCaddyActive ? "启动引擎后切换" : environment.protected ? "确认后切换" : projectEnabled ? "切换到此环境" : "选择此环境"}
             </Button>}
           </div>
         </div>
