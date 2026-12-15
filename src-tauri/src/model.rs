@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     #[serde(default)]
     pub settings: AppSettings,
@@ -33,7 +33,7 @@ fn default_insecure_skip_verify() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -82,7 +82,7 @@ pub struct ProjectActivation {
     pub applied: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -157,6 +157,18 @@ pub struct ProxyStatus {
     pub enabled: bool,
     pub current_env: String,
     pub backend_addr: String,
+    pub route_path: Option<String>,
+    pub strip_prefix: bool,
+    pub rewrite_prefix: Option<String>,
+    pub route_status: RouteStatus,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RouteStatus {
+    Matched,
+    Unmatched,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

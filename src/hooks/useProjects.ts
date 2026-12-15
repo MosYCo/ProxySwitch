@@ -189,7 +189,7 @@ export function useProjects() {
         await proxyApi.switchEnv(projectName, envName)
         await fetchProjects()
         const enabled = projects.find((project) => project.name === projectName)?.enabled
-        toast({ title: enabled ? "环境已切换" : "环境已选择", description: enabled ? `${projectName} 的请求现已转发至 ${envName}` : `已选择 ${envName}，启用项目后生效`, variant: "success" })
+        toast({ title: enabled ? "环境已切换" : "环境已选择", description: enabled ? `已选择 ${envName}，正在重新核实实际转发路由` : `已选择 ${envName}，启用项目后生效`, variant: "success" })
         return true
       } catch (err) {
         const msg = errorMessage(err, "切换环境失败")

@@ -3,11 +3,12 @@ use crate::logger::Logger;
 use crate::model::{Config, HealthStatus, LogLevel, ProxyOptions};
 use crate::preferences::HealthSettings;
 use crate::store::Store;
+use crate::AppHandle;
 use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::Emitter;
 use tokio::sync::{Mutex, Notify, RwLock, Semaphore};
 
 pub struct HealthChecker {

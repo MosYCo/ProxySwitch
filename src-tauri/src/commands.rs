@@ -14,24 +14,15 @@ pub(crate) fn notify_config_changed(state: &AppState) {
     });
 }
 
-async fn commit(state: &AppState, change: Change) -> Result<Config, String> {
-    let _operation = state.config_operation.lock().await;
-    let mut store = state.store.write().await;
-    let result = if !state.caddy_manager.read().await.is_running()
-        && state.caddy_client.health_check().await.is_err()
-    {
-        match change.prepare(store.get_config()) {
-            Ok(next) => store.replace_config(next.clone()).map(|_| next),
-            Err(error) => Err(error),
-        }
-    } else {
-        configuration::commit_change(&mut store, &state.caddy_client, change).await
-    };
-    match result {
-        Ok(config) => {
-            drop(store);
+async fn commit_apply(
+    state: &AppState,
+    change: Change,
+    token: Option<String>,
+) -> Result<(Config, bool), String> {
+    match configuration::submit_with_token(state, change, token).await {
+        Ok(result) => {
             notify_config_changed(state);
-            Ok(config)
+            Ok(result)
         }
         Err(error) => {
             let message = format!("{:#}", error);
@@ -39,6 +30,12 @@ async fn commit(state: &AppState, change: Change) -> Result<Config, String> {
             Err(message)
         }
     }
+}
+
+async fn commit(state: &AppState, change: Change, token: Option<String>) -> Result<Config, String> {
+    commit_apply(state, change, token)
+        .await
+        .map(|(config, _)| config)
 }
 
 #[tauri::command]
@@ -62,9 +59,10 @@ pub async fn get_project(state: State<'_, AppState>, name: String) -> Result<Pro
 pub async fn create_project(
     state: State<'_, AppState>,
     project: Project,
+    external_write_token: Option<String>,
 ) -> Result<Project, String> {
     let name = project.name.clone();
-    let config = commit(&state, Change::CreateProject(project)).await?;
+    let config = commit(&state, Change::CreateProject(project), external_write_token).await?;
     state
         .logger
         .info("system", &format!("项目已创建: {}", name));
@@ -75,16 +73,31 @@ pub async fn update_project(
     state: State<'_, AppState>,
     name: String,
     project: Project,
+    external_write_token: Option<String>,
 ) -> Result<Project, String> {
-    let config = commit(&state, Change::UpdateProject(name.clone(), project)).await?;
+    let config = commit(
+        &state,
+        Change::UpdateProject(name.clone(), project),
+        external_write_token,
+    )
+    .await?;
     state
         .logger
         .info("system", &format!("项目已更新: {}", name));
     Ok(config.projects[&name].clone())
 }
 #[tauri::command]
-pub async fn delete_project(state: State<'_, AppState>, name: String) -> Result<(), String> {
-    commit(&state, Change::DeleteProject(name.clone())).await?;
+pub async fn delete_project(
+    state: State<'_, AppState>,
+    name: String,
+    external_write_token: Option<String>,
+) -> Result<(), String> {
+    commit(
+        &state,
+        Change::DeleteProject(name.clone()),
+        external_write_token,
+    )
+    .await?;
     state
         .logger
         .info("system", &format!("项目已删除: {}", name));
@@ -96,24 +109,18 @@ pub async fn set_project_enabled(
     state: State<'_, AppState>,
     name: String,
     enabled: bool,
+    external_write_token: Option<String>,
 ) -> Result<ProjectActivation, String> {
-    let _operation = state.config_operation.lock().await;
-    let engine_running = state.caddy_manager.read().await.is_running();
-    let mut store = state.store.write().await;
-    let (config, applied) = configuration::set_project_enabled(
-        &mut store,
-        &state.caddy_client,
-        &name,
-        enabled,
-        engine_running,
+    let (config, applied) = commit_apply(
+        &state,
+        configuration::Change::SetProjectEnabled(name.clone(), enabled),
+        external_write_token,
     )
     .await
-    .map_err(|error| {
-        let message = format!("{:#}", error);
+    .map_err(|message| {
         state.logger.warn("proxy", &message);
         message
     })?;
-    drop(store);
     state.logger.info(
         "proxy",
         &format!(
@@ -166,10 +173,12 @@ pub async fn create_environment(
     project: String,
     name: String,
     env: Environment,
+    external_write_token: Option<String>,
 ) -> Result<(), String> {
     commit(
         &state,
         Change::CreateEnvironment(project.clone(), name.clone(), env),
+        external_write_token,
     )
     .await?;
     state
@@ -183,10 +192,12 @@ pub async fn update_environment(
     project: String,
     name: String,
     env: Environment,
+    external_write_token: Option<String>,
 ) -> Result<(), String> {
     commit(
         &state,
         Change::UpdateEnvironment(project.clone(), name.clone(), env),
+        external_write_token,
     )
     .await?;
     state
@@ -199,10 +210,12 @@ pub async fn delete_environment(
     state: State<'_, AppState>,
     project: String,
     name: String,
+    external_write_token: Option<String>,
 ) -> Result<(), String> {
     commit(
         &state,
         Change::DeleteEnvironment(project.clone(), name.clone()),
+        external_write_token,
     )
     .await?;
     state
@@ -215,10 +228,12 @@ pub async fn switch_environment(
     state: State<'_, AppState>,
     project: String,
     environment: String,
+    external_write_token: Option<String>,
 ) -> Result<(), String> {
     let config = commit(
         &state,
         Change::SwitchEnvironment(project.clone(), environment.clone()),
+        external_write_token,
     )
     .await?;
     state.logger.info(
@@ -245,37 +260,59 @@ pub async fn switch_environment(
     Ok(())
 }
 #[tauri::command]
-pub async fn restart_proxy(state: State<'_, AppState>) -> Result<(), String> {
-    let _operation = state.config_operation.lock().await;
-    let config = state.store.read().await.get_config().clone();
-    validation::validate_config(&config).map_err(|e| e.to_string())?;
-    state.caddy_client.load_config(&config).await.map_err(|e| {
-        let message = format!("重载代理配置失败: {:#}", e);
-        state.logger.error("proxy", &message);
-        message
-    })?;
-    state.caddy_client.set_admin_url(&config.caddy_admin);
+pub async fn restart_proxy(
+    state: State<'_, AppState>,
+    external_write_token: Option<String>,
+) -> Result<(), String> {
+    commit_apply(&state, configuration::Change::Reload, external_write_token)
+        .await
+        .map_err(|message| {
+            state
+                .logger
+                .error("proxy", &format!("重载代理配置失败: {}", message));
+            format!("重载代理配置失败: {}", message)
+        })?;
     state.logger.info("proxy", "代理配置已重载");
     state.app_handle.emit(events::PROXY_RESTARTED, ()).ok();
     Ok(())
 }
 #[tauri::command]
+pub async fn resolve_external_write(
+    state: State<'_, AppState>,
+    token: String,
+    confirmed: bool,
+) -> Result<(), String> {
+    configuration::resolve(&state, token, confirmed)
+        .await
+        .map_err(|error| format!("{:#}", error))
+}
+#[tauri::command]
 pub async fn get_proxy_status(state: State<'_, AppState>) -> Result<Vec<ProxyStatus>, String> {
-    let store = state.store.read().await;
-    Ok(store
-        .get_config()
+    let config = state.store.read().await.get_config().clone();
+    let target = crate::caddy::normalize_admin_url(&state.caddy_client.admin_url());
+    // A failed or unreadable read is unknown, never a confirmed route.
+    let runtime = state.caddy_client.snapshot(&target).await.ok().flatten();
+    Ok(config
         .projects
         .values()
-        .map(|p| ProxyStatus {
-            name: p.name.clone(),
-            listen: p.listen.clone(),
-            enabled: p.enabled,
-            current_env: p.current.clone(),
-            backend_addr: p
-                .environments
-                .get(&p.current)
-                .map(|e| e.addr.clone())
-                .unwrap_or_default(),
+        .map(|p| {
+            let route_path = p.route_path();
+            ProxyStatus {
+                name: p.name.clone(),
+                listen: p.listen.clone(),
+                enabled: p.enabled,
+                current_env: p.current.clone(),
+                backend_addr: p
+                    .environments
+                    .get(&p.current)
+                    .map(|e| e.addr.clone())
+                    .unwrap_or_default(),
+                strip_prefix: route_path.is_some()
+                    && (p.strip_prefix || p.rewrite_prefix.is_some()),
+                rewrite_prefix: p.rewrite_prefix.clone(),
+                route_path,
+                route_status: crate::caddy::status::route_status(&config, p, runtime.as_ref()),
+            }
         })
         .collect())
 }
@@ -364,26 +401,16 @@ pub async fn get_caddy_settings(state: State<'_, AppState>) -> Result<CaddySetti
 pub async fn update_caddy_settings(
     state: State<'_, AppState>,
     admin: String,
+    external_write_token: Option<String>,
 ) -> Result<CaddySettings, String> {
     let admin = normalize_caddy_admin_listen(&admin)?;
-    let _operation = state.config_operation.lock().await;
-    let mut store = state.store.write().await;
-    let change = Change::SetAdmin(admin.clone());
-    let running = state.caddy_manager.read().await.is_running();
-    let applied = if !running && state.caddy_client.health_check().await.is_err() {
-        // An explicitly saved address can be used on the next start while offline.
-        let next = change
-            .prepare(store.get_config())
-            .map_err(|e| e.to_string())?;
-        store.replace_config(next).map_err(|e| e.to_string())?;
-        state.caddy_client.set_admin_url(&admin);
-        false
-    } else {
-        configuration::commit_change(&mut store, &state.caddy_client, change)
-            .await
-            .map_err(|e| format!("{:#}", e))?;
-        true
-    };
+    let (_, applied) = configuration::submit_with_token(
+        &state,
+        Change::SetAdmin(admin.clone()),
+        external_write_token,
+    )
+    .await
+    .map_err(|e| format!("{:#}", e))?;
     state.logger.info(
         "system",
         &format!(

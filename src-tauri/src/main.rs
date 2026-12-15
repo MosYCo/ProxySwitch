@@ -9,6 +9,8 @@ mod logger;
 mod model;
 mod preferences;
 mod settings;
+#[cfg(test)]
+mod stability_tests;
 mod store;
 #[cfg(test)]
 mod test_support;
@@ -19,9 +21,16 @@ use std::sync::Arc;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
+    Manager,
 };
 use tokio::sync::{Mutex, RwLock};
+
+// Command tests use Tauri's mock app without creating a desktop or running setup.
+#[cfg(test)]
+type AppRuntime = tauri::test::MockRuntime;
+#[cfg(not(test))]
+type AppRuntime = tauri::Wry;
+type AppHandle = tauri::AppHandle<AppRuntime>;
 
 use crate::caddy::{Client as CaddyClient, Manager as CaddyManager};
 use crate::health::HealthChecker;
@@ -36,6 +45,8 @@ pub struct AppState {
     pub health_checker: Arc<RwLock<HealthChecker>>,
     pub logger: Arc<Logger>,
     pub config_operation: Mutex<()>,
+    pub pending_write: tokio::sync::Mutex<Option<configuration::PendingWrite>>,
+    pub stale_write: tokio::sync::Mutex<Option<configuration::StaleWrite>>,
 }
 
 const TRAY_SHOW_ID: &str = "tray_show";
@@ -70,7 +81,7 @@ fn quit_app(app: AppHandle) {
 }
 
 fn main() {
-    tauri::Builder::default()
+    tauri::Builder::<AppRuntime>::new()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::UpdateState::default())
@@ -140,6 +151,8 @@ fn main() {
                 health_checker: Arc::new(RwLock::new(health_checker)),
                 logger: Arc::new(logger),
                 config_operation: Mutex::new(()),
+                pending_write: tokio::sync::Mutex::new(None),
+                stale_write: tokio::sync::Mutex::new(None),
             };
 
             app.manage(state);
@@ -281,6 +294,7 @@ fn main() {
             commands::switch_environment,
             commands::restart_proxy,
             commands::get_proxy_status,
+            commands::resolve_external_write,
             commands::get_health_status,
             commands::force_health_check,
             commands::get_logs,

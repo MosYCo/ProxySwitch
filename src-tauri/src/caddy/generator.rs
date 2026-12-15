@@ -43,7 +43,7 @@ pub fn generate_caddy_config(config: &Config) -> Value {
     })
 }
 
-fn generate_project_route(project: &Project, config: &Config) -> Option<Value> {
+pub(super) fn generate_project_route(project: &Project, config: &Config) -> Option<Value> {
     let env = project.environments.get(&project.current)?;
     let options = config
         .settings
@@ -688,7 +688,8 @@ mod integration_tests {
         .unwrap();
         assert_eq!(store.get_config().caddy_admin, new_admin);
         assert!(client.health_check().await.is_ok());
-        // A failed disk save while moving admin must restore the prior admin as well.
+        // A failed disk save restores only verified runtime state and keeps the
+        // saved admin address active instead of switching to the rejected one.
         std::fs::remove_file(&config_path).unwrap();
         std::fs::create_dir(&config_path).unwrap();
         let error = crate::configuration::commit_change(
@@ -698,7 +699,7 @@ mod integration_tests {
         )
         .await
         .unwrap_err();
-        assert!(error.to_string().contains("已恢复原配置"), "{:#}", error);
+        assert!(error.to_string().contains("运行配置已恢复"), "{:#}", error);
         assert_eq!(store.get_config().caddy_admin, new_admin);
         assert!(client.health_check().await.is_ok());
     }

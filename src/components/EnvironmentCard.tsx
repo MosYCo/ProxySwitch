@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { CopyButton } from "@/components/CopyButton"
 import { EntityIcon } from "@/components/EntityIcon"
 import { environmentAppearance } from "@/lib/entityIcons"
+import type { ProjectState } from "@/lib/projectState"
 import { cn } from "@/lib/utils"
 
 interface EnvironmentCardProps {
@@ -17,6 +18,7 @@ interface EnvironmentCardProps {
   environment: Environment
   isActive: boolean
   projectEnabled?: boolean
+  state: ProjectState
   isCaddyActive: boolean
   statusKnown: boolean
   healthStatus?: HealthStatus
@@ -35,10 +37,18 @@ function formatLastCheck(value?: string) {
   return date.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })
 }
 
-export function EnvironmentCard({ name, environment, isActive, projectEnabled = true, isCaddyActive, statusKnown, healthStatus, healthCheckEnabled = true, onSwitch, onEdit, onDelete, switching = false, disabled = false }: EnvironmentCardProps) {
+export function EnvironmentCard({ name, environment, isActive, projectEnabled = true, state, isCaddyActive, statusKnown, healthStatus, healthCheckEnabled = true, onSwitch, onEdit, onDelete, switching = false, disabled = false }: EnvironmentCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const serving = isActive && projectEnabled && isCaddyActive && statusKnown
+  const serving = isActive && state === "running"
+  const routeNote = serving ? "请求将转发至此环境"
+    : !projectEnabled ? "启用项目后生效"
+    : state === "checking" ? "正在确认引擎状态"
+    : state === "unmatched" ? "配置未生效 · 管理接口中没有匹配的转发路由"
+    : state === "unknown" ? "无法确认转发状态 · 管理接口不可达或无法读取"
+    : state === "unconfirmed" ? "尚未核实最新的转发状态"
+    : state === "unconfigured" ? "选择此环境后生效"
+    : "启动引擎后生效"
   const checking = projectEnabled && healthCheckEnabled
   const isHealthy = checking ? healthStatus?.healthy : undefined
   const latency = healthStatus?.latency_ms
@@ -62,7 +72,7 @@ export function EnvironmentCard({ name, environment, isActive, projectEnabled = 
         {isActive && <div className="absolute inset-y-0 left-0 w-1 bg-primary" aria-hidden="true" />}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
           <Badge variant={isActive ? "default" : "outline"}>{isActive ? <Check className="size-3" /> : <span className="size-1.5 rounded-full bg-muted-foreground/50" />}{isActive ? serving ? "正在使用 · 当前转发" : "已选择 · 待生效" : "未使用"}</Badge>
-          {isActive && <span className="text-xs font-medium text-primary">{serving ? "请求将转发至此环境" : !projectEnabled ? "启用项目后生效" : !statusKnown ? "正在确认引擎状态" : "启动引擎后生效"}</span>}
+          {isActive && <span className="text-xs font-medium text-primary">{routeNote}</span>}
         </div>
         <div className="flex items-start gap-3">
           <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", color)}><EntityIcon value={environment.icon} fallback={icon} /></div>
