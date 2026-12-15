@@ -49,6 +49,10 @@ pub struct Project {
     pub listen: String,
     #[serde(default = "default_project_enabled")]
     pub enabled: bool,
+    // Pinned projects lead the tray quick-switch menu; this is a local display
+    // preference and never changes the generated proxy configuration.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default)]
     pub path_prefix: bool,
     #[serde(default)]
@@ -76,10 +80,46 @@ impl Project {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProjectActivation {
     pub project: Project,
     pub applied: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SwitchResult {
+    // The running engine accepted the new selection.
+    Applied,
+    // Only the saved configuration changed; the engine was offline.
+    Saved,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SwitchRecord {
+    pub project: String,
+    pub from: String,
+    pub to: String,
+    pub at: DateTime<Utc>,
+    pub result: SwitchResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SwitchOutcome {
+    pub project: String,
+    pub from: String,
+    pub to: String,
+    pub applied: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RoutePreview {
+    pub matched: bool,
+    pub prefix: Option<String>,
+    pub forward_path: String,
+    pub backend_url: String,
+    pub host_header: String,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -95,6 +135,10 @@ pub struct Environment {
     pub desc: String,
     #[serde(default = "default_insecure_skip_verify")]
     pub insecure_skip_verify: bool,
+    // Explicitly marked by the user, never inferred from the environment name.
+    // Switching still works only after a confirmation that shows the backend.
+    #[serde(default)]
+    pub protected: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +192,25 @@ pub enum LogSource {
 pub struct LogClearResult {
     pub source: Option<LogSource>,
     pub through_id: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LogCursors {
+    pub runtime: u64,
+    pub caddy: u64,
+}
+
+// One incremental page of the in-memory log cache. `earliest_id` lets the
+// frontend detect that entries between its cursor and the retained cache are
+// gone (capacity eviction or a clear) and reconcile with a full snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogPage {
+    pub entries: Vec<LogEntry>,
+    pub latest_id: u64,
+    pub earliest_id: Option<u64>,
+    pub capacity: usize,
+    pub cleared_through: LogCursors,
+    pub has_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

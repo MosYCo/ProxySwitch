@@ -21,6 +21,8 @@ fn app(endpoint: &Server, mut config: Config) -> (tauri::App<AppRuntime>, Direct
     config.caddy_admin = endpoint.address.clone();
     crate::validation::validate_config(&config).unwrap();
     store.replace_config(config).unwrap();
+    let (switch_history, _) =
+        crate::switch_history::SwitchHistory::load(dir.0.join("switch-state.json"));
     app.manage(AppState {
         app_handle: app.handle().clone(),
         store: Arc::new(RwLock::new(store)),
@@ -31,6 +33,9 @@ fn app(endpoint: &Server, mut config: Config) -> (tauri::App<AppRuntime>, Direct
         config_operation: tokio::sync::Mutex::new(()),
         pending_write: tokio::sync::Mutex::new(None),
         stale_write: tokio::sync::Mutex::new(None),
+        switch_history: Arc::new(RwLock::new(switch_history)),
+        tray_menu: std::sync::Mutex::new(crate::tray::TrayMenuState::default()),
+        tray_refresh: tokio::sync::Mutex::new(()),
     });
     app.manage(dir.0.join("downloads"));
     (app, dir)
@@ -47,6 +52,33 @@ fn projects() -> Config {
         projects: [(demo.name.clone(), demo), (other.name.clone(), other)].into(),
         ..Config::default()
     }
+}
+
+#[tokio::test]
+async fn log_pages_are_incremental_and_report_clear_cursors() {
+    let endpoint = server(|_| (200, json!({}))).await;
+    let (app, _dir) = app(&endpoint, projects());
+    let state = app.state::<AppState>();
+    state.logger.info("system", "first");
+    state.logger.info("system", "second");
+    let page = commands::get_logs_page(app.state(), None, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].message, "first");
+    assert_eq!(page.latest_id, 2);
+    assert!(page.has_more);
+    let page = commands::get_logs_page(app.state(), Some(2), None)
+        .await
+        .unwrap();
+    assert!(page.entries.is_empty());
+    assert!(!page.has_more);
+    let cleared = state.logger.clear(Some(crate::model::LogSource::Runtime));
+    let page = commands::get_logs_page(app.state(), Some(2), None)
+        .await
+        .unwrap();
+    assert_eq!(page.cleared_through.runtime, cleared.through_id);
+    assert!(page.entries.is_empty());
 }
 
 fn assert_no_writes(endpoint: &Server) {
@@ -619,7 +651,7 @@ async fn external_activation_is_read_only_by_default() {
 #[tokio::test]
 async fn external_switch_is_read_only_by_default() {
     expect_read_only(async |state| {
-        commands::switch_environment(state, "demo".into(), "staging".into(), None).await
+        commands::switch_environment(state, "demo".into(), "staging".into(), None, None).await
     })
     .await;
 }
@@ -765,9 +797,10 @@ async fn one_confirmation_allows_exactly_one_write_to_the_rechecked_instance() {
 async fn a_confirmation_cannot_authorize_a_different_operation() {
     let endpoint = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     assert_eq!(confirmation(&error)["operation"], "切换环境");
     resolve(app.state(), &error, true).await;
     // A confirmed switch must not authorize deleting another project.
@@ -789,9 +822,10 @@ async fn a_confirmation_cannot_authorize_an_admin_address_change() {
     let second = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let first = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&first, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     resolve(app.state(), &error, true).await;
     let error = commands::update_caddy_settings(app.state(), second.address.clone(), None)
         .await
@@ -821,9 +855,10 @@ async fn a_confirmation_is_invalid_after_the_local_configuration_changes() {
     })
     .await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = resolve(app.state(), &error, true).await;
     {
         let state = app.state::<AppState>();
@@ -832,10 +867,15 @@ async fn a_confirmation_is_invalid_after_the_local_configuration_changes() {
         changed.projects.get_mut("demo").unwrap().desc = "changed elsewhere".into();
         store.replace_config(changed).unwrap();
     }
-    let error =
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-            .await
-            .unwrap_err();
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap_err();
     // The explicitly identified retry is rejected; nothing wrote.
     assert!(error.contains("写入确认已失效"), "{error}");
     let state = app.state::<AppState>();
@@ -852,9 +892,10 @@ async fn confirmation_rechecks_the_runtime_before_it_is_marked_usable() {
     let current = runtime.clone();
     let endpoint = server(move |_| (200, current.lock().unwrap().clone())).await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = confirmation(&error)["token"].as_str().unwrap().to_owned();
     *runtime.lock().unwrap() =
         json!({"apps":{"http":{"servers":{"external":{"listen":[":9999"]}}}}});
@@ -862,9 +903,10 @@ async fn confirmation_rechecks_the_runtime_before_it_is_marked_usable() {
         .await
         .unwrap_err();
     assert!(error.contains("写入确认已失效"), "{error}");
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     assert!(error.contains("EXTERNAL_WRITE"), "{error}");
     assert_eq!(post_count(&endpoint), 0);
 }
@@ -875,16 +917,22 @@ async fn a_confirmation_is_invalid_after_the_external_runtime_changes() {
     let current = runtime.clone();
     let endpoint = server(move |_| (200, current.lock().unwrap().clone())).await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = resolve(app.state(), &error, true).await;
     *runtime.lock().unwrap() =
         json!({"apps":{"http":{"servers":{"external":{"listen":[":9999"]}}}}});
-    let error =
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-            .await
-            .unwrap_err();
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("写入确认已失效"), "{error}");
     let state = app.state::<AppState>();
     assert_eq!(
@@ -898,9 +946,10 @@ async fn a_confirmation_is_invalid_after_the_external_runtime_changes() {
 async fn changing_the_configuration_while_the_dialog_is_open_invalidates_confirmation() {
     let endpoint = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = confirmation(&error)["token"].as_str().unwrap().to_owned();
     {
         let state = app.state::<AppState>();
@@ -913,9 +962,10 @@ async fn changing_the_configuration_while_the_dialog_is_open_invalidates_confirm
         .await
         .unwrap_err();
     assert!(error.contains("写入确认已失效"), "{error}");
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     assert!(error.contains("EXTERNAL_WRITE"), "{error}");
     let state = app.state::<AppState>();
     assert_eq!(
@@ -946,19 +996,27 @@ async fn a_fresh_offline_change_still_saves_locally() {
 async fn cancelling_a_confirmation_never_writes_and_requires_a_fresh_one() {
     let endpoint = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     resolve(app.state(), &error, false).await;
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     assert!(error.contains("EXTERNAL_WRITE"), "{error}");
     assert_eq!(post_count(&endpoint), 0);
     let token = resolve(app.state(), &error, true).await;
-    commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-        .await
-        .unwrap();
+    commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap();
     assert_eq!(post_count(&endpoint), 1);
 }
 
@@ -966,16 +1024,22 @@ async fn cancelling_a_confirmation_never_writes_and_requires_a_fresh_one() {
 async fn a_confirmation_cannot_fall_back_to_an_offline_save_after_the_target_changes() {
     let endpoint = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = resolve(app.state(), &error, true).await;
     let state = app.state::<AppState>();
     state.caddy_client.set_admin_url("127.0.0.1:1");
-    let error =
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-            .await
-            .unwrap_err();
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("写入确认已失效"), "{error}");
     assert_eq!(
         state.store.read().await.get_config().projects["demo"].current,
@@ -990,16 +1054,22 @@ async fn a_confirmation_for_one_admin_address_cannot_target_another() {
     let first = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let second = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&first, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = resolve(app.state(), &error, true).await;
     let state = app.state::<AppState>();
     state.caddy_client.set_admin_url(&second.address);
-    let error =
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-            .await
-            .unwrap_err();
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("写入确认已失效"), "{error}");
     assert_no_writes(&first);
     assert_no_writes(&second);
@@ -1108,14 +1178,20 @@ async fn a_failed_external_submit_never_commits_local_state() {
     let (app, dir) = app(&endpoint, projects());
     let path = dir.0.join("config.json");
     let disk = fs::read(&path).unwrap();
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
-    let token = resolve(app.state(), &error, true).await;
     let error =
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
             .await
             .unwrap_err();
+    let token = resolve(app.state(), &error, true).await;
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("运行配置已恢复"), "{error}");
     let state = app.state::<AppState>();
     assert_eq!(
@@ -1169,9 +1245,10 @@ async fn an_invalidated_confirmation_cannot_fall_back_to_an_offline_save() {
     })
     .await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = resolve(app.state(), &error, true).await;
     // A local preference change is allowed, but it invalidates the confirmation.
     let mut settings = projects().settings;
@@ -1180,10 +1257,15 @@ async fn an_invalidated_confirmation_cannot_fall_back_to_an_offline_save() {
         .await
         .unwrap();
     online.store(false, std::sync::atomic::Ordering::SeqCst);
-    let error =
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-            .await
-            .unwrap_err();
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("写入确认已失效"), "{error}");
     let state = app.state::<AppState>();
     let stored = state.store.read().await.get_config().clone();
@@ -1209,9 +1291,10 @@ async fn a_tokenless_retry_after_an_invalidated_confirmation_is_rejected() {
     })
     .await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     resolve(app.state(), &error, true).await;
     let mut settings = projects().settings;
     settings.backup.max_backups = 4;
@@ -1219,9 +1302,10 @@ async fn a_tokenless_retry_after_an_invalidated_confirmation_is_rejected() {
         .await
         .unwrap();
     online.store(false, std::sync::atomic::Ordering::SeqCst);
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     assert!(error.contains("写入确认已失效"), "{error}");
     assert_eq!(
         app.state::<AppState>()
@@ -1240,14 +1324,16 @@ async fn a_tokenless_retry_after_an_invalidated_confirmation_is_rejected() {
 async fn a_tokenless_duplicate_cannot_consume_a_confirmed_write() {
     let endpoint = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = resolve(app.state(), &error, true).await;
     // The same request without the identifier must not resume the confirmation.
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     assert!(
         error.contains("确认标识") || error.contains("待确认"),
         "{error}"
@@ -1265,9 +1351,15 @@ async fn a_tokenless_duplicate_cannot_consume_a_confirmed_write() {
         "dev"
     );
     // The original identified retry is still valid and writes exactly once.
-    commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-        .await
-        .unwrap();
+    commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap();
     assert_eq!(post_count(&endpoint), 1);
 }
 
@@ -1276,8 +1368,8 @@ async fn concurrent_identical_requests_leave_only_the_confirmation_usable() {
     let endpoint = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
     let (app, _dir) = app(&endpoint, projects());
     let (first, second) = tokio::join!(
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None),
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None),
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
     );
     let results = [first, second];
     let error = results
@@ -1298,9 +1390,15 @@ async fn concurrent_identical_requests_leave_only_the_confirmation_usable() {
     );
     assert_eq!(post_count(&endpoint), 0);
     let token = resolve(app.state(), &error, true).await;
-    commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token))
-        .await
-        .unwrap();
+    commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        None,
+        Some(token),
+    )
+    .await
+    .unwrap();
     assert_eq!(post_count(&endpoint), 1);
 }
 
@@ -1835,12 +1933,19 @@ async fn concurrent_operations_never_reuse_one_confirmation() {
     })
     .await;
     let (app, _dir) = app(&endpoint, projects());
-    let error = commands::switch_environment(app.state(), "demo".into(), "staging".into(), None)
-        .await
-        .unwrap_err();
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
     let token = resolve(app.state(), &error, true).await;
     let (switch, delete) = tokio::join!(
-        commands::switch_environment(app.state(), "demo".into(), "staging".into(), Some(token)),
+        commands::switch_environment(
+            app.state(),
+            "demo".into(),
+            "staging".into(),
+            None,
+            Some(token)
+        ),
         commands::delete_project(app.state(), "other".into(), None)
     );
     assert!(
@@ -2074,4 +2179,257 @@ async fn full_backups_and_restore_keep_original_header_values() {
         assert_eq!(restored.caddy_admin, endpoint.address);
     }
     assert_no_writes(&endpoint);
+}
+
+fn protected_projects() -> Config {
+    let mut config = projects();
+    config
+        .projects
+        .get_mut("demo")
+        .unwrap()
+        .environments
+        .get_mut("staging")
+        .unwrap()
+        .protected = true;
+    config
+}
+
+#[tokio::test]
+async fn protected_switch_requires_the_confirmed_backend_before_any_write() {
+    let endpoint = server(|_| (200, json!({"apps":{"http":{"servers":{}}}}))).await;
+    let (app, dir) = app(&endpoint, protected_projects());
+    let addr = "http://staging.invalid:3001";
+    let error =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None)
+            .await
+            .unwrap_err();
+    assert!(error.contains("PROTECTED_SWITCH"), "{error}");
+    let marker: Value =
+        serde_json::from_str(error.strip_prefix("PROTECTED_SWITCH:").unwrap()).unwrap();
+    assert_eq!(marker["addr"], addr);
+    assert_eq!(marker["from"], "dev");
+    assert_eq!(marker["to"], "staging");
+    assert_no_writes(&endpoint);
+    assert!(commands::list_switch_history(app.state(), None, None)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // The confirmation is bound to the backend address the dialog displayed.
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some("http://wrong.invalid:3001".into()),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("PROTECTED_SWITCH"), "{error}");
+    assert_no_writes(&endpoint);
+
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some(addr.into()),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("EXTERNAL_WRITE"), "{error}");
+    let token = resolve(app.state(), &error, true).await;
+    let outcome = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some(addr.into()),
+        Some(token),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.applied);
+    assert_eq!(outcome.from, "dev");
+    let history = commands::list_switch_history(app.state(), Some("demo".into()), None)
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].from, "dev");
+    assert_eq!(history[0].to, "staging");
+    assert_eq!(history[0].result, crate::model::SwitchResult::Applied);
+
+    // History survives a restart independently of configuration backups.
+    let (reloaded, warning) =
+        crate::switch_history::SwitchHistory::load(dir.0.join("switch-state.json"));
+    assert!(warning.is_none());
+    assert_eq!(reloaded.records(), history.as_slice());
+}
+
+#[tokio::test]
+async fn failed_or_cancelled_switches_never_enter_history() {
+    let endpoint = server(|request| {
+        if request.method == "GET" {
+            (200, json!({"apps":{"http":{"servers":{}}}}))
+        } else {
+            (400, json!({"error": "rejected"}))
+        }
+    })
+    .await;
+    let (app, _dir) = app(&endpoint, protected_projects());
+    let addr = "http://staging.invalid:3001";
+
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some(addr.into()),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("EXTERNAL_WRITE"), "{error}");
+    resolve(app.state(), &error, false).await;
+    assert!(commands::list_switch_history(app.state(), None, None)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some(addr.into()),
+        None,
+    )
+    .await
+    .unwrap_err();
+    let token = resolve(app.state(), &error, true).await;
+    let error = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some(addr.into()),
+        Some(token),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("rejected"), "{error}");
+    assert!(commands::list_switch_history(app.state(), None, None)
+        .await
+        .unwrap()
+        .is_empty());
+    let state = app.state::<AppState>();
+    assert_eq!(
+        state.store.read().await.get_config().projects["demo"].current,
+        "dev"
+    );
+}
+
+#[tokio::test]
+async fn protected_and_pinned_flags_persist_as_local_preferences() {
+    let endpoint = server(|_| (503, json!({"error": "offline"}))).await;
+    let (app, dir) = app(&endpoint, projects());
+    let mut environment = projects().projects["demo"].environments["dev"].clone();
+    environment.protected = true;
+    commands::update_environment(app.state(), "demo".into(), "dev".into(), environment, None)
+        .await
+        .unwrap();
+    let mut project = app
+        .state::<AppState>()
+        .store
+        .read()
+        .await
+        .get_project("demo")
+        .unwrap()
+        .clone();
+    project.pinned = true;
+    commands::update_project(app.state(), "demo".into(), project, None)
+        .await
+        .unwrap();
+    let reopened = Store::new(dir.0.join("config.json").to_str().unwrap()).unwrap();
+    assert!(reopened.get_environment("demo", "dev").unwrap().protected);
+    assert!(reopened.get_project("demo").unwrap().pinned);
+    assert_no_writes(&endpoint);
+}
+
+#[tokio::test]
+async fn protected_confirmation_is_checked_under_the_same_lock_as_the_switch() {
+    let endpoint = server(|_| (503, json!({"error": "offline"}))).await;
+    let (app, _dir) = app(&endpoint, protected_projects());
+    let state = app.state::<AppState>();
+    let operation = state.config_operation.lock().await;
+    let switch = commands::switch_environment(
+        app.state(),
+        "demo".into(),
+        "staging".into(),
+        Some("http://staging.invalid:3001".into()),
+        None,
+    );
+    tokio::pin!(switch);
+    tokio::select! {
+        biased;
+        result = &mut switch => panic!("unexpected completion: {:?}", result),
+        _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+    }
+    {
+        let mut config = state.store.read().await.get_config().clone();
+        config
+            .projects
+            .get_mut("demo")
+            .unwrap()
+            .environments
+            .get_mut("staging")
+            .unwrap()
+            .addr = "http://different-production.invalid:4444".into();
+        state.store.write().await.replace_config(config).unwrap();
+    }
+    drop(operation);
+    let error = switch.await.unwrap_err();
+    assert!(error.contains("PROTECTED_SWITCH"), "{error}");
+    let marker: Value =
+        serde_json::from_str(error.strip_prefix("PROTECTED_SWITCH:").unwrap()).unwrap();
+    assert_eq!(marker["addr"], "http://different-production.invalid:4444");
+    let config = state.store.read().await.get_config().clone();
+    assert_eq!(config.projects["demo"].current, "dev");
+    assert!(commands::list_switch_history(app.state(), None, None)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn protection_added_while_a_switch_waits_still_requires_confirmation() {
+    let endpoint = server(|_| (503, json!({"error": "offline"}))).await;
+    let (app, _dir) = app(&endpoint, projects());
+    let state = app.state::<AppState>();
+    let operation = state.config_operation.lock().await;
+    let switch =
+        commands::switch_environment(app.state(), "demo".into(), "staging".into(), None, None);
+    tokio::pin!(switch);
+    tokio::select! {
+        biased;
+        result = &mut switch => panic!("unexpected completion: {:?}", result),
+        _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+    }
+    {
+        let mut config = state.store.read().await.get_config().clone();
+        config
+            .projects
+            .get_mut("demo")
+            .unwrap()
+            .environments
+            .get_mut("staging")
+            .unwrap()
+            .protected = true;
+        state.store.write().await.replace_config(config).unwrap();
+    }
+    drop(operation);
+    let error = switch.await.unwrap_err();
+    assert!(error.contains("PROTECTED_SWITCH"), "{error}");
+    let config = state.store.read().await.get_config().clone();
+    assert_eq!(config.projects["demo"].current, "dev");
+    assert!(commands::list_switch_history(app.state(), None, None)
+        .await
+        .unwrap()
+        .is_empty());
 }

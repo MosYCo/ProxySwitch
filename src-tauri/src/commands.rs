@@ -56,6 +56,16 @@ pub async fn get_project(state: State<'_, AppState>, name: String) -> Result<Pro
         .ok_or_else(|| format!("项目「{}」不存在", name))
 }
 #[tauri::command]
+pub fn preview_route(project: Project, path: String) -> Result<RoutePreview, String> {
+    let path = path.trim();
+    if !path.starts_with('/') || path.contains([' ', '?', '#']) {
+        return Err("请求路径须以 / 开头，且不能包含空格、查询参数或片段".into());
+    }
+    crate::caddy::generator::preview_project_route(&project, path)
+        .ok_or_else(|| "项目尚未选择有效环境".into())
+}
+
+#[tauri::command]
 pub async fn create_project(
     state: State<'_, AppState>,
     project: Project,
@@ -228,36 +238,155 @@ pub async fn switch_environment(
     state: State<'_, AppState>,
     project: String,
     environment: String,
+    confirmed_protected_addr: Option<String>,
     external_write_token: Option<String>,
-) -> Result<(), String> {
-    let config = commit(
+) -> Result<SwitchOutcome, String> {
+    perform_switch(
         &state,
-        Change::SwitchEnvironment(project.clone(), environment.clone()),
+        &project,
+        &environment,
+        confirmed_protected_addr.as_deref(),
         external_write_token,
     )
-    .await?;
+    .await
+}
+
+// Shared by the command and the tray. A protected environment is never written
+// on a bare request: the caller must repeat the exact backend address it showed
+// in the confirmation, so a stale or skipped dialog cannot switch.
+pub(crate) async fn perform_switch(
+    state: &AppState,
+    project: &str,
+    environment: &str,
+    confirmed_protected_addr: Option<&str>,
+    external_write_token: Option<String>,
+) -> Result<SwitchOutcome, String> {
+    // The confirmation check and the commit share one config-operation lock, so
+    // an environment edit cannot change the protected flag or backend address
+    // between the check and the switch. The history "from" is equally exact.
+    let operation_guard = state.config_operation.lock().await;
+    let (from, addr, protected) = {
+        let store = state.store.read().await;
+        let project_config = store
+            .get_project(project)
+            .ok_or_else(|| "项目不存在".to_string())?;
+        let target = project_config
+            .environments
+            .get(environment)
+            .ok_or_else(|| "环境不存在".to_string())?;
+        (
+            project_config.current.clone(),
+            target.addr.clone(),
+            target.protected,
+        )
+    };
+    if protected && confirmed_protected_addr != Some(addr.as_str()) {
+        return Err(protected_switch_marker(project, environment, &from, &addr));
+    }
+    // A switch only changes the selected target. Emitting the generic
+    // config-changed event here made the window refetch every setting and
+    // health map in addition to environment-switched; the checker is already
+    // woken by submit, so the dedicated event is the single refresh trigger.
+    let (config, applied) = configuration::submit_locked(
+        state,
+        Change::SwitchEnvironment(project.to_string(), environment.to_string()),
+        external_write_token,
+        false,
+    )
+    .await
+    .map_err(|error| {
+        let message = format!("{:#}", error);
+        state.logger.warn("system", &message);
+        message
+    })?;
+    drop(operation_guard);
+    let project_config = &config.projects[project];
+    let backend = project_config.environments[environment].addr.clone();
     state.logger.info(
         "proxy",
         &format!(
             "{} 已{}至 {} → {}",
             project,
-            if config.projects[&project].enabled {
+            if project_config.enabled {
                 "切换"
             } else {
                 "选择环境"
             },
             environment,
-            config.projects[&project].environments[&environment].addr
+            backend
         ),
     );
     state
         .app_handle
         .emit(
             events::ENVIRONMENT_SWITCHED,
-            serde_json::json!({"project": project, "environment": environment}),
+            serde_json::json!({
+                "project": project,
+                "environment": environment,
+                "from": from,
+                "applied": applied
+            }),
         )
         .ok();
-    Ok(())
+    // A failed or cancelled switch returns before this point, so history only
+    // ever contains selections that were actually saved.
+    if from != environment {
+        let record = SwitchRecord {
+            project: project.to_string(),
+            from: from.clone(),
+            to: environment.to_string(),
+            at: chrono::Utc::now(),
+            result: if applied {
+                SwitchResult::Applied
+            } else {
+                SwitchResult::Saved
+            },
+        };
+        if let Err(error) = state.switch_history.write().await.record(record) {
+            state
+                .logger
+                .warn("system", &format!("保存切换历史失败: {:#}", error));
+        }
+        state
+            .app_handle
+            .emit(events::SWITCH_HISTORY_CHANGED, ())
+            .ok();
+    }
+    Ok(SwitchOutcome {
+        project: project.to_string(),
+        from,
+        to: environment.to_string(),
+        applied,
+    })
+}
+
+fn protected_switch_marker(project: &str, environment: &str, from: &str, addr: &str) -> String {
+    format!(
+        "PROTECTED_SWITCH:{}",
+        serde_json::json!({
+            "project": project,
+            "environment": environment,
+            "from": from,
+            "to": environment,
+            "addr": addr,
+        })
+    )
+}
+
+#[tauri::command]
+pub async fn list_switch_history(
+    state: State<'_, AppState>,
+    project: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<SwitchRecord>, String> {
+    let history = state.switch_history.read().await;
+    Ok(history
+        .records()
+        .iter()
+        .filter(|record| project.as_ref().is_none_or(|name| &record.project == name))
+        .take(limit.unwrap_or(crate::switch_history::HISTORY_LIMIT))
+        .cloned()
+        .collect())
 }
 #[tauri::command]
 pub async fn restart_proxy(
@@ -341,6 +470,14 @@ pub async fn get_logs(
     Ok(state
         .logger
         .get_recent(limit.unwrap_or_else(|| state.logger.capacity())))
+}
+#[tauri::command]
+pub async fn get_logs_page(
+    state: State<'_, AppState>,
+    after_id: Option<u64>,
+    limit: Option<usize>,
+) -> Result<LogPage, String> {
+    Ok(state.logger.page(after_id.unwrap_or(0), limit))
 }
 #[tauri::command]
 pub async fn get_logs_by_level(

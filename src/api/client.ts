@@ -14,9 +14,11 @@ import type {
   LogEntry,
   LogSource,
   LogClearResult,
+  LogPage,
   CaddyStatus,
   CaddySettings,
   AppSettings, SettingsView, ImportPreview, BackupInfo,
+  SwitchOutcome, SwitchRecord, RoutePreview,
 } from "./types"
 
 // Project API
@@ -57,14 +59,32 @@ export const envApi = {
 
 // Proxy API
 export const proxyApi = {
-  switchEnv: (projectName: string, envName: string) =>
-    mutate<void>("switch_environment", { project: projectName, environment: envName }),
+  // A protected environment requires the exact backend address the confirmation
+  // displayed, so a skipped or stale dialog cannot switch it.
+  switchEnv: (projectName: string, envName: string, confirmedProtectedAddr?: string) =>
+    mutate<SwitchOutcome>("switch_environment", {
+      project: projectName,
+      environment: envName,
+      ...(confirmedProtectedAddr ? { confirmedProtectedAddr } : {}),
+    }),
+
+  history: (project?: string, limit?: number) =>
+    invoke<SwitchRecord[]>("list_switch_history", {
+      ...(project ? { project } : {}),
+      ...(limit ? { limit } : {}),
+    }),
 
   restart: () => mutate<void>("restart_proxy"),
 
   status: () => invoke<ProjectStatus[]>("get_proxy_status"),
 
   health: () => invoke<Record<string, Record<string, HealthStatus>>>("get_health_status"),
+}
+
+// Pure preview helpers; they do not contact Caddy or change configuration.
+export const previewApi = {
+  route: (project: Project, path: string) =>
+    invoke<RoutePreview>("preview_route", { project, path }),
 }
 
 // Health API
@@ -84,6 +104,9 @@ export const logApi = {
     invoke<LogEntry[]>("get_logs_by_category", { category }),
 
   getRecent: (limit?: number) => invoke<LogEntry[]>("get_logs", { limit }),
+
+  getPage: (afterId = 0, limit?: number) =>
+    invoke<LogPage>("get_logs_page", limit ? { afterId, limit } : { afterId }),
 
   clear: (source?: LogSource) => invoke<LogClearResult>("clear_logs", { source }),
 }

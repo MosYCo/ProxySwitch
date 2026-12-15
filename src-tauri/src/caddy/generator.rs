@@ -1,4 +1,4 @@
-use crate::model::{Config, Project};
+use crate::model::{Config, Project, RoutePreview};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -125,6 +125,63 @@ pub(super) fn generate_project_route(project: &Project, config: &Config) -> Opti
     Some(route)
 }
 
+// Mirrors the rewrite order used by generate_project_route so a preview cannot
+// drift from the configuration that Caddy actually receives.
+pub fn preview_project_route(project: &Project, path: &str) -> Option<RoutePreview> {
+    let env = project.environments.get(&project.current)?;
+    let prefix = project.route_path();
+    let matched = match &prefix {
+        Some(prefix) => path == prefix || path.starts_with(&format!("{}/", prefix)),
+        None => true,
+    };
+    if !matched {
+        return Some(RoutePreview {
+            matched: false,
+            prefix,
+            forward_path: path.to_string(),
+            backend_url: String::new(),
+            host_header: String::new(),
+            note: "请求路径不匹配此项目的匹配前缀".into(),
+        });
+    }
+    let mut forwarded = path.to_string();
+    if let Some(prefix) = &prefix {
+        if project.strip_prefix || project.rewrite_prefix.is_some() {
+            forwarded = forwarded
+                .strip_prefix(prefix)
+                .unwrap_or(&forwarded)
+                .to_string();
+            if !forwarded.starts_with('/') {
+                forwarded = format!("/{}", forwarded);
+            }
+        }
+    }
+    if let Some(rewrite) = &project.rewrite_prefix {
+        let rewrite = rewrite.trim_end_matches('/');
+        if !rewrite.is_empty() {
+            forwarded = format!("{}{}", rewrite, forwarded);
+        }
+    }
+    let (_, scheme, base_path, host) = parse_backend_addr(&env.addr);
+    if !base_path.is_empty() {
+        forwarded = format!("{}{}", base_path, forwarded);
+    }
+    let host_header = project
+        .proxy
+        .host
+        .clone()
+        .or_else(|| env.proxy.host.clone())
+        .unwrap_or_else(|| host.clone());
+    Some(RoutePreview {
+        matched: true,
+        prefix,
+        forward_path: forwarded.clone(),
+        backend_url: format!("{}://{}{}", scheme, host, forwarded),
+        host_header,
+        note: "按匹配前缀转发".into(),
+    })
+}
+
 fn parse_backend_addr(addr: &str) -> (String, String, String, String) {
     let candidate = if addr.starts_with("http://") || addr.starts_with("https://") {
         addr.to_string()
@@ -181,6 +238,7 @@ pub(crate) mod tests {
             name: name.into(),
             listen: ":8080".into(),
             enabled: true,
+            pinned: false,
             path_prefix: prefix,
             strip_prefix: prefix,
             desc: String::new(),
@@ -189,6 +247,7 @@ pub(crate) mod tests {
                 "dev".into(),
                 Environment {
                     icon: None,
+                    protected: false,
                     proxy: Default::default(),
                     health: Default::default(),
                     addr: address.into(),
@@ -271,6 +330,48 @@ pub(crate) mod tests {
         );
         assert_eq!(proxy["transport"]["tls"], json!({}));
     }
+    #[test]
+    fn route_preview_matches_prefix_and_rebuilds_forward_path() {
+        let mut project = project("one", true, "https://example.com:8443/api/v2/");
+        project.route_prefix = Some("/api".into());
+        project.strip_prefix = true;
+        project.rewrite_prefix = Some("/v1".into());
+        let preview = preview_project_route(&project, "/api/orders").unwrap();
+        assert!(preview.matched);
+        assert_eq!(preview.prefix.as_deref(), Some("/api"));
+        assert_eq!(preview.forward_path, "/api/v2/v1/orders");
+        assert_eq!(
+            preview.backend_url,
+            "https://example.com:8443/api/v2/v1/orders"
+        );
+        assert_eq!(preview.host_header, "example.com:8443");
+    }
+    #[test]
+    fn route_preview_reports_non_matching_paths() {
+        let project = project("one", true, "http://localhost:3000");
+        let preview = preview_project_route(&project, "/other/x").unwrap();
+        assert!(!preview.matched);
+        assert_eq!(preview.prefix.as_deref(), Some("/one"));
+        assert_eq!(preview.backend_url, "");
+    }
+    #[test]
+    fn route_preview_without_prefix_matches_every_path() {
+        let project = project("one", false, "http://localhost:3000");
+        let preview = preview_project_route(&project, "/anything").unwrap();
+        assert!(preview.matched);
+        assert!(preview.prefix.is_none());
+        assert_eq!(preview.forward_path, "/anything");
+        assert_eq!(preview.backend_url, "http://localhost:3000/anything");
+    }
+    #[test]
+    fn route_preview_uses_the_host_override() {
+        let mut project = project("one", false, "http://localhost:3000");
+        project.proxy.host = Some("public.example.com".into());
+        let preview = preview_project_route(&project, "/health").unwrap();
+        assert_eq!(preview.host_header, "public.example.com");
+        assert_eq!(preview.backend_url, "http://localhost:3000/health");
+    }
+
     #[test]
     fn addresses_preserve_ipv6_and_ports() {
         let (dial, scheme, base, _) = parse_backend_addr("https://[::1]:8443/base/");
@@ -427,6 +528,7 @@ mod integration_tests {
                 "stage".into(),
                 crate::model::Environment {
                     icon: None,
+                    protected: false,
                     proxy: Default::default(),
                     health: Default::default(),
                     addr: format!("http://{}/stage-api/", backend.address),
