@@ -2,9 +2,9 @@ import { inputBehavior } from "@/lib/inputBehavior"
 import { Label } from "@/components/ui/label"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { AlertCircle, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
-import type { Project, ProxyOptions } from "@/api"
+import { previewApi, type Project, type ProxyOptions, type RoutePreview } from "@/api"
 import { HealthEditor, ProxyEditor, type HealthEditorHandle, type ProxyEditorHandle } from "@/components/settings/ProxyEditor"
-import { SettingField } from "@/components/settings/SettingsFields"
+import { SettingField, SettingSelect } from "@/components/settings/SettingsFields"
 import { IconPicker } from "@/components/IconPicker"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -76,6 +76,11 @@ export function ProjectDialog({
   const [deleting, setDeleting] = useState(false)
   const [routePrefix, setRoutePrefix] = useState("")
   const [rewritePrefix, setRewritePrefix] = useState("")
+  const [previewEnv, setPreviewEnv] = useState("")
+  const [previewPath, setPreviewPath] = useState("/")
+  const [preview, setPreview] = useState<RoutePreview | null>(null)
+  const [previewError, setPreviewError] = useState("")
+  const previewRequest = useRef(0)
   const proxyEditor = useRef<ProxyEditorHandle>(null)
   const healthEditor = useRef<HealthEditorHandle>(null)
   const errorBox = useRef<HTMLDivElement>(null)
@@ -106,6 +111,52 @@ export function ProjectDialog({
     setRoutePrefix(project?.route_prefix || "")
     setRewritePrefix(project?.rewrite_prefix || "")
   }, [project, open])
+
+  useEffect(() => {
+    if (!open || !project) {
+      setPreviewEnv("")
+      setPreviewPath("/")
+      setPreview(null)
+      setPreviewError("")
+      return
+    }
+    const environments = Object.keys(project.environments || {})
+    setPreviewEnv(project.current && project.environments[project.current] ? project.current : environments[0] || "")
+    const entry = projectEntryUrl({ name: project.name, listen: project.listen, path_prefix: project.path_prefix ?? false, route_prefix: project.route_prefix || null })
+    setPreviewPath(entry.replace(/^http:\/\/localhost:\d+/, "") || "/")
+    setPreview(null)
+    setPreviewError("")
+  }, [open, project])
+
+  useEffect(() => {
+    if (!open || !project || !previewEnv) {
+      setPreview(null)
+      return
+    }
+    const request = ++previewRequest.current
+    const timer = setTimeout(() => {
+      const draft: Project = {
+        name: name.trim() || project.name,
+        listen: formattedPort(listen),
+        desc: desc.trim(),
+        icon,
+        enabled,
+        pinned: project.pinned ?? false,
+        path_prefix: pathPrefix,
+        strip_prefix: pathPrefix && stripPrefix,
+        route_prefix: routePrefix.trim() || null,
+        rewrite_prefix: rewritePrefix.trim() || null,
+        proxy: proxyEditor.current?.read() || project.proxy || {},
+        health: {},
+        environments: project.environments,
+        current: previewEnv,
+      }
+      previewApi.route(draft, previewPath.trim() || "/")
+        .then((result) => { if (request === previewRequest.current) { setPreview(result); setPreviewError("") } })
+        .catch((error) => { if (request === previewRequest.current) { setPreview(null); setPreviewError(error instanceof Error ? error.message : String(error)) } })
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [open, project, previewEnv, previewPath, name, listen, desc, icon, enabled, pathPrefix, stripPrefix, routePrefix, rewritePrefix])
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -264,6 +315,32 @@ export function ProjectDialog({
               <Checkbox className="mt-0.5" checked={stripPrefix} onCheckedChange={(checked) => setStripPrefix(checked === true)} disabled={saving || deleting} />
               转发时移除项目路径前缀（旧配置默认保留前缀）
             </Label>}
+
+            <DetailsSection title="路由预览">
+              {Object.keys(project?.environments ?? {}).length === 0 ? (
+                <p className="text-xs leading-5 text-muted-foreground">保存项目并添加环境后，可预览实际转发地址。</p>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs leading-5 text-muted-foreground">输入请求路径，预览匹配结果、改写后的转发路径与后端地址。实际 Host 与请求头仍受代理规则影响。</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <SettingField label="预览环境"><SettingSelect label="预览环境" value={previewEnv} onValueChange={setPreviewEnv} disabled={saving || deleting} options={Object.keys(project?.environments ?? {}).sort().map((envName) => ({ value: envName, label: envName }))} /></SettingField>
+                    <SettingField label="请求路径"><Input {...inputBehavior} aria-label="请求路径" value={previewPath} onChange={(event) => setPreviewPath(event.target.value)} placeholder="/demo/api/orders" className="font-mono" disabled={saving || deleting} /></SettingField>
+                  </div>
+                  {previewError ? (
+                    <Alert variant="destructive"><AlertDescription>{previewError}</AlertDescription></Alert>
+                  ) : preview ? (
+                    <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-xs leading-5">
+                      {!preview.matched ? <p className="text-warning">{preview.note}</p> : <>
+                        <p>匹配：{preview.prefix ? `前缀 ${preview.prefix}` : "整个端口"}</p>
+                        <p>转发路径：<code className="select-text break-all font-mono">{preview.forward_path}</code></p>
+                        <p>后端地址：<code className="select-text break-all font-mono">{preview.backend_url}</code></p>
+                        <p>Host：<code className="select-text break-all font-mono">{preview.host_header}</code></p>
+                      </>}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </DetailsSection>
 
             <DetailsSection title="高级代理规则" disabled={saving || deleting}><fieldset disabled={saving || deleting} className="space-y-5">
               <p className="text-xs leading-5 text-muted-foreground">留空的参数继承全局默认，环境可以继续覆盖。</p>

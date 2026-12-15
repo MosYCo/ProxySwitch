@@ -18,7 +18,7 @@ import type {
   CaddyStatus,
   CaddySettings,
   AppSettings, SettingsView, ImportPreview, BackupInfo,
-  SwitchOutcome, SwitchRecord,
+  SwitchOutcome, SwitchRecord, RoutePreview,
 } from "./types"
 
 // Project API
@@ -79,6 +79,12 @@ export const proxyApi = {
   status: () => invoke<ProjectStatus[]>("get_proxy_status"),
 
   health: () => invoke<Record<string, Record<string, HealthStatus>>>("get_health_status"),
+}
+
+// Pure preview helpers; they do not contact Caddy or change configuration.
+export const previewApi = {
+  route: (project: Project, path: string) =>
+    invoke<RoutePreview>("preview_route", { project, path }),
 }
 
 // Health API

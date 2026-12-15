@@ -10,6 +10,7 @@ export function useDialogs() {
   const [envDialogOpen, setEnvDialogOpen] = useState(false)
   const [editingEnvName, setEditingEnvName] = useState<string | null>(null)
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null)
+  const [duplicateSeed, setDuplicateSeed] = useState<{ source: string; environment: Environment; suggestedName: string } | null>(null)
 
   const openAddProject = useCallback(() => {
     setEditingProject(null)
@@ -24,12 +25,21 @@ export function useDialogs() {
   const openAddEnv = useCallback(() => {
     setEditingEnvName(null)
     setEditingEnv(null)
+    setDuplicateSeed(null)
     setEnvDialogOpen(true)
   }, [])
 
   const openEditEnv = useCallback((envName: string, env: Environment) => {
     setEditingEnvName(envName)
     setEditingEnv(env)
+    setDuplicateSeed(null)
+    setEnvDialogOpen(true)
+  }, [])
+
+  const openDuplicateEnv = useCallback((source: string, env: Environment, suggestedName: string) => {
+    setEditingEnvName(null)
+    setEditingEnv(null)
+    setDuplicateSeed({ source, environment: env, suggestedName })
     setEnvDialogOpen(true)
   }, [])
 
@@ -41,9 +51,11 @@ export function useDialogs() {
     setEnvDialogOpen,
     editingEnvName,
     editingEnv,
+    duplicateSeed,
     openAddProject,
     openEditProject,
     openAddEnv,
     openEditEnv,
+    openDuplicateEnv,
   }
 }

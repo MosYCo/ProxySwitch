@@ -56,6 +56,16 @@ pub async fn get_project(state: State<'_, AppState>, name: String) -> Result<Pro
         .ok_or_else(|| format!("项目「{}」不存在", name))
 }
 #[tauri::command]
+pub fn preview_route(project: Project, path: String) -> Result<RoutePreview, String> {
+    let path = path.trim();
+    if !path.starts_with('/') || path.contains([' ', '?', '#']) {
+        return Err("请求路径须以 / 开头，且不能包含空格、查询参数或片段".into());
+    }
+    crate::caddy::generator::preview_project_route(&project, path)
+        .ok_or_else(|| "项目尚未选择有效环境".into())
+}
+
+#[tauri::command]
 pub async fn create_project(
     state: State<'_, AppState>,
     project: Project,

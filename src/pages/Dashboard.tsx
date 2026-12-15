@@ -131,10 +131,12 @@ export function Dashboard() {
     setEnvDialogOpen,
     editingEnvName,
     editingEnv,
+    duplicateSeed,
     openAddProject,
     openEditProject,
     openAddEnv,
     openEditEnv,
+    openDuplicateEnv,
   } = useDialogs()
 
   // 监听桌面应用事件
@@ -428,6 +430,15 @@ export function Dashboard() {
     }
   }
 
+  const handleDuplicateEnv = (envName: string) => {
+    if (!currentProject?.environments?.[envName]) return
+    const base = `${envName}-copy`
+    let suggestedName = base
+    let suffix = 2
+    while (currentProject.environments[suggestedName]) suggestedName = `${base}-${suffix++}`
+    openDuplicateEnv(envName, currentProject.environments[envName], suggestedName)
+  }
+
   return (
     <TooltipProvider delayDuration={200}><SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen} className="bg-background">
       <AppSidebar
@@ -555,6 +566,7 @@ export function Dashboard() {
                         healthCheckEnabled={healthCheckEnabled(settings, currentProject, envName, env)}
                         onSwitch={() => handleSwitch(envName)}
                         onEdit={() => handleEditEnv(envName)}
+                        onDuplicate={() => handleDuplicateEnv(envName)}
                         onDelete={() => handleDeleteEnv(envName)}
                         switching={switchingEnv?.project === currentProject.name && switchingEnv.environment === envName}
                         disabled={switchingEnv !== null || changingProject !== null || caddyAction !== null}
@@ -603,6 +615,7 @@ export function Dashboard() {
           envName={editingEnvName}
           environment={editingEnv}
           isCurrent={editingEnvName === currentProject?.current}
+          seed={duplicateSeed}
           proxyDefaults={resolveProxyOptions(settings.proxy, currentProject?.proxy)}
           onSave={handleSaveEnv}
           onDelete={handleDeleteEnv}

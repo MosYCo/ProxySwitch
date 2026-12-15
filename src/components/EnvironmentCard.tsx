@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { AlertCircle, ArrowLeftRight, Check, CheckCheck, Loader2, Lock, MoreHorizontal, Pencil, ShieldCheck, Trash2, Zap } from "lucide-react"
+import { AlertCircle, ArrowLeftRight, Check, CheckCheck, Copy, Loader2, Lock, MoreHorizontal, Pencil, ShieldCheck, Trash2, Zap } from "lucide-react"
 import type { Environment, HealthStatus } from "@/api"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -25,6 +25,7 @@ interface EnvironmentCardProps {
   healthCheckEnabled?: boolean
   onSwitch: () => void
   onEdit?: () => void
+  onDuplicate?: () => void
   onDelete?: () => Promise<boolean> | boolean
   switching?: boolean
   disabled?: boolean
@@ -37,7 +38,7 @@ function formatLastCheck(value?: string) {
   return date.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })
 }
 
-export function EnvironmentCard({ name, environment, isActive, projectEnabled = true, state, isCaddyActive, statusKnown, healthStatus, healthCheckEnabled = true, onSwitch, onEdit, onDelete, switching = false, disabled = false }: EnvironmentCardProps) {
+export function EnvironmentCard({ name, environment, isActive, projectEnabled = true, state, isCaddyActive, statusKnown, healthStatus, healthCheckEnabled = true, onSwitch, onEdit, onDuplicate, onDelete, switching = false, disabled = false }: EnvironmentCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const serving = isActive && state === "running"
@@ -83,12 +84,13 @@ export function EnvironmentCard({ name, environment, isActive, projectEnabled = 
             <h3 className="truncate text-sm font-semibold" title={name}>{name}</h3>
             <p className="mt-1 truncate text-xs text-muted-foreground" title={environment.desc}>{environment.desc || "未添加环境描述"}</p>
           </div>
-          {(onEdit || onDelete) && (
+          {(onEdit || onDuplicate || onDelete) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="-mr-2 size-7 shrink-0 text-muted-foreground" disabled={disabled} aria-label={`打开环境 ${name} 的更多操作`}><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-36">
                 <DropdownMenuGroup>
                   {onEdit && <DropdownMenuItem onClick={onEdit}><Pencil />编辑环境</DropdownMenuItem>}
+                  {onDuplicate && <DropdownMenuItem onClick={onDuplicate}><Copy />复制环境</DropdownMenuItem>}
                   {onDelete && <DropdownMenuItem disabled={isActive} title={isActive ? "请先切换到其他环境再删除" : undefined} className="text-destructive focus:text-destructive" onClick={() => setDeleteOpen(true)}><Trash2 />{isActive ? "当前环境不可删除" : "删除环境"}</DropdownMenuItem>}
                 </DropdownMenuGroup>
               </DropdownMenuContent>

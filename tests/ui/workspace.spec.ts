@@ -629,3 +629,64 @@ test("较小窗口仍可滚动填写高级环境配置并访问保存按钮", as
   await expect(settings.getByRole("tablist", { name: "设置分类", exact: true })).toBeInViewport()
   await page.screenshot({ path: test.info().outputPath("settings-scroll.png"), fullPage: true, animations: "disabled" })
 })
+
+test("项目配置可预览匹配、改写与最终转发地址", async ({ page }) => {
+  await openProject(page)
+  await page.getByRole("button", { name: "编辑项目", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "编辑项目", exact: true })
+  await dialog.getByRole("button", { name: "路由预览", exact: true }).click()
+  const path = dialog.getByLabel("请求路径", { exact: true })
+  await path.fill("/storefront/api/orders")
+  await expect(dialog.getByText("/api/orders", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("http://127.0.0.1:3000/api/orders", { exact: true })).toBeVisible()
+  await path.fill("/elsewhere")
+  await expect(dialog.getByText("请求路径不匹配此项目的匹配前缀", { exact: true })).toBeVisible()
+  await dialog.getByRole("button", { name: "取消", exact: true }).click()
+})
+
+test("导入前展示项目与环境差异", async ({ page }) => {
+  await page.getByRole("button", { name: "设置", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true })
+  await dialog.getByRole("tab", { name: "数据与备份", exact: true }).click()
+  await dialog.getByLabel("选择配置文件", { exact: true }).setInputFiles({
+    name: "import.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      version: 1,
+      projects: {
+        storefront: {
+          name: "storefront",
+          listen: ":8080",
+          path_prefix: true,
+          strip_prefix: true,
+          enabled: true,
+          current: "development",
+          environments: {
+            development: { addr: "http://127.0.0.1:4000", desc: "" },
+            prod: { addr: "http://prod.example.com", desc: "" },
+          },
+        },
+      },
+    })),
+  })
+  await expect(dialog.getByText("import.json", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("覆盖", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("+prod", { exact: false })).toBeVisible()
+  await expect(dialog.getByText("~development", { exact: false })).toBeVisible()
+  await expect(dialog.getByText("-staging、production", { exact: false })).toBeVisible()
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+})
+
+test("环境可复制为新环境并保留连接配置", async ({ page }) => {
+  await enableSampleEdits(page)
+  await openProject(page)
+  const source = page.getByRole("region", { name: "环境 development", exact: true })
+  await source.getByRole("button", { name: "打开环境 development 的更多操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "复制环境", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "复制环境", exact: true })
+  await expect(dialog.getByLabel("环境名称", { exact: true })).toHaveValue("development-copy")
+  await expect(dialog.getByLabel("后端地址", { exact: true })).toHaveValue("http://127.0.0.1:3000")
+  await dialog.getByRole("button", { name: "添加环境", exact: true }).click()
+  await expect(page.getByText("环境已添加", { exact: false })).toBeVisible()
+  await expect(page.getByRole("region", { name: "环境 development-copy", exact: true })).toBeVisible()
+})

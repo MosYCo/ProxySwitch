@@ -42,6 +42,32 @@ window.__TAURI_INTERNALS__={transformCallback:()=>++eventId,unregisterCallback()
   if(command==='get_caddy_status')return {running:true,managed:true,pid:1234,uptime_secs:7218,reachable:true};
   if(command==='get_app_settings')return {admin:'localhost:2019',settings:structuredClone(defaultSettings),autostart_supported:true,backup_dir:'示例数据 / backups'};
   if(command==='get_updater_status')return {current_version:'0.2.0',check_supported:false,install_supported:false,reason:'示例预览不检查或安装更新，请使用正式安装版。'};
+  if(command==='preview_route'){
+    const draft=args.project,path=args.path||'/';
+    const prefix=draft.route_prefix||(draft.path_prefix?`/${draft.name}`:null);
+    if(prefix&&!(path===prefix||path.startsWith(`${prefix}/`)))return {matched:false,prefix,forward_path:path,backend_url:'',host_header:'',note:'请求路径不匹配此项目的匹配前缀'};
+    let forwarded=path;
+    if(prefix&&(draft.strip_prefix||draft.rewrite_prefix)){forwarded=path.slice(prefix.length)||'/';if(!forwarded.startsWith('/'))forwarded=`/${forwarded}`;}
+    if(draft.rewrite_prefix){const rewrite=draft.rewrite_prefix.replace(/\/+$/,'');if(rewrite)forwarded=rewrite+forwarded;}
+    const environment=draft.environments?.[draft.current],raw=environment?.addr||'',candidate=raw.startsWith('http')?raw:`http://${raw}`;
+    let base='',origin='',host='';
+    try{const url=new URL(candidate);base=url.pathname.replace(/\/+$/,'');origin=url.origin;host=url.host;}catch{}
+    if(base)forwarded=base+forwarded;
+    return {matched:true,prefix,forward_path:forwarded,backend_url:origin+forwarded,host_header:draft.proxy?.host||environment?.proxy?.host||host,note:'按匹配前缀转发'};
+  }
+  if(command==='preview_import'){
+    const incoming=JSON.parse(args.data).projects||{},names=Object.keys(incoming).sort();
+    const replaced=names.filter(name=>projects.some(project=>project.name===name));
+    const changes=names.map(name=>{
+      const existing=projects.find(project=>project.name===name);
+      if(!existing)return {name,status:'new',added_envs:Object.keys(incoming[name].environments||{}),removed_envs:[],changed_envs:[]};
+      const added=[],removed=[],changed=[];
+      for(const env of Object.keys(incoming[name].environments||{})){if(existing.environments[env]){if(existing.environments[env].addr!==incoming[name].environments[env].addr)changed.push(env);}else added.push(env);}
+      for(const env of Object.keys(existing.environments))if(!incoming[name].environments?.[env])removed.push(env);
+      return {name,status:'replaced',added_envs:added,removed_envs:removed,changed_envs:changed};
+    });
+    return {projects:names,replaced,changes,removed_if_replace:projects.map(project=>project.name).filter(name=>!incoming[name]).sort()};
+  }
   if(command==='get_logs')return structuredClone(logs);
   if(command==='get_logs_page'){const after=Number(args.afterId??0);const newer=logs.filter(entry=>entry.id>after);return {entries:structuredClone(newer),latest_id:logs[logs.length-1]?.id??0,earliest_id:logs[0]?.id??null,capacity:defaultSettings.logs.entries_per_source*2,cleared_through:{runtime:0,caddy:0},has_more:false};}
   if(command==='get_proxy_status')return projects.map(p=>{const routePath=p.route_prefix??(p.path_prefix?`/${p.name}`:null);return {name:p.name,listen:p.listen,enabled:p.enabled,current_env:p.current,backend_addr:p.environments[p.current].addr,route_path:routePath,strip_prefix:routePath!==null&&!!(p.strip_prefix||p.rewrite_prefix),rewrite_prefix:p.rewrite_prefix??null,route_status:p.enabled?'matched':'unmatched'};})

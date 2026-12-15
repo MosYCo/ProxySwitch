@@ -16,9 +16,19 @@ pub struct SettingsView {
     pub backup_dir: String,
 }
 #[derive(Serialize)]
+pub struct ImportProjectChange {
+    pub name: String,
+    pub status: String,
+    pub added_envs: Vec<String>,
+    pub removed_envs: Vec<String>,
+    pub changed_envs: Vec<String>,
+}
+#[derive(Serialize)]
 pub struct ImportPreview {
     pub projects: Vec<String>,
     pub replaced: Vec<String>,
+    pub changes: Vec<ImportProjectChange>,
+    pub removed_if_replace: Vec<String>,
 }
 #[derive(Serialize)]
 pub struct BackupInfo {
@@ -82,7 +92,68 @@ pub async fn preview_import(
         .filter(|name| store.get_project(name).is_some())
         .cloned()
         .collect();
-    Ok(ImportPreview { projects, replaced })
+    let (changes, removed_if_replace) = import_changes(store.get_config(), &parsed);
+    Ok(ImportPreview {
+        projects,
+        replaced,
+        changes,
+        removed_if_replace,
+    })
+}
+
+// Summarizes what an import would change without touching the store.
+fn import_changes(current: &Config, imported: &Config) -> (Vec<ImportProjectChange>, Vec<String>) {
+    let mut changes = Vec::new();
+    for (name, project) in &imported.projects {
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        let mut changed = Vec::new();
+        match current.projects.get(name) {
+            None => {
+                added = project.environments.keys().cloned().collect();
+                added.sort();
+            }
+            Some(existing) => {
+                for env in project.environments.keys() {
+                    if existing.environments.contains_key(env) {
+                        if existing.environments[env].addr != project.environments[env].addr {
+                            changed.push(env.clone());
+                        }
+                    } else {
+                        added.push(env.clone());
+                    }
+                }
+                for env in existing.environments.keys() {
+                    if !project.environments.contains_key(env) {
+                        removed.push(env.clone());
+                    }
+                }
+                added.sort();
+                removed.sort();
+                changed.sort();
+            }
+        }
+        changes.push(ImportProjectChange {
+            name: name.clone(),
+            status: if current.projects.contains_key(name) {
+                "replaced".into()
+            } else {
+                "new".into()
+            },
+            added_envs: added,
+            removed_envs: removed,
+            changed_envs: changed,
+        });
+    }
+    changes.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut removed_if_replace: Vec<String> = current
+        .projects
+        .keys()
+        .filter(|name| !imported.projects.contains_key(*name))
+        .cloned()
+        .collect();
+    removed_if_replace.sort();
+    (changes, removed_if_replace)
 }
 fn parse_import(data: &str) -> Result<Config, String> {
     if data.len() > 10 * 1024 * 1024 {
@@ -297,6 +368,23 @@ mod tests {
         .unwrap();
         assert!(!parsed.projects["x"].enabled);
         assert!(parse_import(&" ".repeat(10 * 1024 * 1024 + 1)).is_err());
+    }
+    #[test]
+    fn import_preview_reports_project_and_environment_changes() {
+        let current = parse_import(r#"{"projects":{"shop":{"name":"shop","listen":":8080","environments":{"dev":{"addr":"http://a"},"stage":{"addr":"http://b"}},"current":"dev"},"keep":{"name":"keep","listen":":9090","environments":{},"current":""}}}"#).unwrap();
+        let imported = parse_import(r#"{"projects":{"shop":{"name":"shop","listen":":8080","environments":{"dev":{"addr":"http://c"},"prod":{"addr":"http://d"}},"current":"dev"},"new":{"name":"new","listen":":8081","environments":{"local":{"addr":"http://e"}},"current":"local"}}}"#).unwrap();
+        let (changes, removed) = import_changes(&current, &imported);
+        assert_eq!(removed, vec!["keep"]);
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].name, "new");
+        assert_eq!(changes[0].status, "new");
+        assert_eq!(changes[0].added_envs, vec!["local"]);
+        assert!(changes[0].removed_envs.is_empty());
+        assert_eq!(changes[1].name, "shop");
+        assert_eq!(changes[1].status, "replaced");
+        assert_eq!(changes[1].added_envs, vec!["prod"]);
+        assert_eq!(changes[1].removed_envs, vec!["stage"]);
+        assert_eq!(changes[1].changed_envs, vec!["dev"]);
     }
 }
 #[cfg(not(windows))]

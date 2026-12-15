@@ -112,6 +112,16 @@ pub struct SwitchOutcome {
     pub applied: bool,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RoutePreview {
+    pub matched: bool,
+    pub prefix: Option<String>,
+    pub forward_path: String,
+    pub backend_url: String,
+    pub host_header: String,
+    pub note: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]

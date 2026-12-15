@@ -139,5 +139,20 @@ export interface AppSettings {
   proxy: ProxyOptions
 }
 export interface SettingsView { admin: string; settings: AppSettings; autostart_supported: boolean; backup_dir: string }
-export interface ImportPreview { projects: string[]; replaced: string[] }
+export interface RoutePreview {
+  matched: boolean
+  prefix: string | null
+  forward_path: string
+  backend_url: string
+  host_header: string
+  note: string
+}
+export interface ImportProjectChange {
+  name: string
+  status: "new" | "replaced"
+  added_envs: string[]
+  removed_envs: string[]
+  changed_envs: string[]
+}
+export interface ImportPreview { projects: string[]; replaced: string[]; changes: ImportProjectChange[]; removed_if_replace: string[] }
 export interface BackupInfo { id: string; projects: number }

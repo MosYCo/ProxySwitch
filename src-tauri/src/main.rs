@@ -314,6 +314,7 @@ fn main() {
             commands::delete_project,
             commands::list_environments,
             commands::get_environment,
+            commands::preview_route,
             commands::create_environment,
             commands::update_environment,
             commands::delete_environment,
