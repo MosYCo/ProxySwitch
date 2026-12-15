@@ -117,20 +117,35 @@ pub async fn refresh(app: &AppHandle) {
     }
 }
 
-fn build_menu(
-    app: &AppHandle,
+struct PlannedEnvironment {
+    label: String,
+    target_index: usize,
+    checked: bool,
+    enabled: bool,
+}
+struct PlannedProject {
+    title: String,
+    empty_environments: bool,
+    environments: Vec<PlannedEnvironment>,
+    more_environments: bool,
+}
+struct MenuPlan {
+    status: &'static str,
+    rollback_text: String,
+    rollback_enabled: bool,
+    empty_projects: bool,
+    projects: Vec<PlannedProject>,
+    more_projects: bool,
+}
+
+// Pure menu data. Native menu creation stays in build_menu so the plan can be
+// tested on every platform without requiring the macOS main thread.
+fn plan_menu(
     config: &Config,
     history: &[SwitchRecord],
     engine: EngineState,
     generation: u64,
-) -> tauri::Result<(tauri::menu::Menu<AppRuntime>, TrayMenuState)> {
-    let mut menu = MenuBuilder::new(app);
-    let show = MenuItemBuilder::with_id(SHOW_ID, "显示主窗口").build(app)?;
-    let status = MenuItemBuilder::with_id(STATUS_ID, engine.label())
-        .enabled(false)
-        .build(app)?;
-    menu = menu.item(&show).item(&status).separator();
-
+) -> (MenuPlan, TrayMenuState) {
     let mut next = TrayMenuState {
         generation,
         ..TrayMenuState::default()
@@ -152,26 +167,94 @@ fn build_menu(
         Some(target) => format!("切回上一环境：{} / {}", target.project, target.environment),
         None => "没有可回退的上一环境".to_string(),
     };
-    let rollback_item =
-        MenuItemBuilder::with_id(format!("{}{}", ROLLBACK_PREFIX, generation), rollback_text)
-            .enabled(rollback.is_some() && engine.allows_switch())
-            .build(app)?;
+    let rollback_enabled = rollback.is_some() && engine.allows_switch();
     next.rollback = rollback;
-    menu = menu.item(&rollback_item).separator();
 
     let (project_names, projects_truncated) = project_names(config, history);
-    if project_names.is_empty() {
+    let mut projects = Vec::new();
+    for name in &project_names {
+        let Some(project) = config.projects.get(name) else {
+            continue;
+        };
+        let (environment_names, environments_truncated) = environment_names(project);
+        let mut environments = Vec::new();
+        for environment_name in &environment_names {
+            let Some(environment) = project.environments.get(environment_name) else {
+                continue;
+            };
+            let is_current = project.current == *environment_name;
+            let mut label = environment_name.clone();
+            if environment.protected {
+                label = format!("{} · 受保护", label);
+            }
+            let target_index = next.targets.len();
+            next.targets.push(TrayTarget {
+                project: project.name.clone(),
+                environment: environment_name.clone(),
+                from: project.current.clone(),
+                addr: environment.addr.clone(),
+                protected: environment.protected,
+            });
+            environments.push(PlannedEnvironment {
+                label,
+                target_index,
+                checked: is_current,
+                enabled: engine.allows_switch() && !is_current,
+            });
+        }
+        projects.push(PlannedProject {
+            title: project_title(project),
+            empty_environments: project.environments.is_empty(),
+            environments,
+            more_environments: environments_truncated,
+        });
+    }
+
+    (
+        MenuPlan {
+            status: engine.label(),
+            rollback_text,
+            rollback_enabled,
+            empty_projects: project_names.is_empty(),
+            projects,
+            more_projects: projects_truncated,
+        },
+        next,
+    )
+}
+
+fn build_menu(
+    app: &AppHandle,
+    config: &Config,
+    history: &[SwitchRecord],
+    engine: EngineState,
+    generation: u64,
+) -> tauri::Result<(tauri::menu::Menu<AppRuntime>, TrayMenuState)> {
+    let (plan, next) = plan_menu(config, history, engine, generation);
+    let mut menu = MenuBuilder::new(app);
+    let show = MenuItemBuilder::with_id(SHOW_ID, "显示主窗口").build(app)?;
+    let status = MenuItemBuilder::with_id(STATUS_ID, plan.status)
+        .enabled(false)
+        .build(app)?;
+    menu = menu.item(&show).item(&status).separator();
+
+    let rollback_item = MenuItemBuilder::with_id(
+        format!("{}{}", ROLLBACK_PREFIX, generation),
+        &plan.rollback_text,
+    )
+    .enabled(plan.rollback_enabled)
+    .build(app)?;
+    menu = menu.item(&rollback_item).separator();
+
+    if plan.empty_projects {
         let empty = MenuItemBuilder::with_id("tray_empty", "尚未添加项目")
             .enabled(false)
             .build(app)?;
         menu = menu.item(&empty);
     }
-    for (project_index, name) in project_names.iter().enumerate() {
-        let Some(project) = config.projects.get(name) else {
-            continue;
-        };
-        let mut submenu = SubmenuBuilder::new(app, project_title(project));
-        if project.environments.is_empty() {
+    for (project_index, project) in plan.projects.iter().enumerate() {
+        let mut submenu = SubmenuBuilder::new(app, &project.title);
+        if project.empty_environments {
             let empty = MenuItemBuilder::with_id(
                 format!("tray_empty_env:{}", project_index),
                 "尚未添加环境",
@@ -180,34 +263,20 @@ fn build_menu(
             .build(app)?;
             submenu = submenu.item(&empty);
         }
-        let (environment_names, environments_truncated) = environment_names(project);
-        for environment_name in &environment_names {
-            let Some(environment) = project.environments.get(environment_name) else {
-                continue;
-            };
-            let is_current = project.current == *environment_name;
-            let index = next.targets.len();
-            let mut label = environment_name.clone();
-            if environment.protected {
-                label = format!("{} · 受保护", label);
-            }
+        for environment in &project.environments {
             let item = CheckMenuItemBuilder::with_id(
-                format!("{}{}:{}", SWITCH_PREFIX, generation, index),
-                label,
+                format!(
+                    "{}{}:{}",
+                    SWITCH_PREFIX, generation, environment.target_index
+                ),
+                &environment.label,
             )
-            .checked(is_current)
-            .enabled(engine.allows_switch() && !is_current)
+            .checked(environment.checked)
+            .enabled(environment.enabled)
             .build(app)?;
-            next.targets.push(TrayTarget {
-                project: project.name.clone(),
-                environment: environment_name.clone(),
-                from: project.current.clone(),
-                addr: environment.addr.clone(),
-                protected: environment.protected,
-            });
             submenu = submenu.item(&item);
         }
-        if environments_truncated {
+        if project.more_environments {
             let more = MenuItemBuilder::with_id(
                 format!("{}{}:{}", OPEN_PREFIX, generation, project_index),
                 "更多环境，请在主窗口选择…",
@@ -215,10 +284,9 @@ fn build_menu(
             .build(app)?;
             submenu = submenu.item(&more);
         }
-        let submenu = submenu.build()?;
-        menu = menu.item(&submenu);
+        menu = menu.item(&submenu.build()?);
     }
-    if projects_truncated {
+    if plan.more_projects {
         let more = MenuItemBuilder::with_id(
             format!("{}{}:more", OPEN_PREFIX, generation),
             "更多项目，请在主窗口选择…",
@@ -229,8 +297,7 @@ fn build_menu(
 
     menu = menu.separator();
     let quit = MenuItemBuilder::with_id(QUIT_ID, "退出").build(app)?;
-    let menu = menu.item(&quit).build()?;
-    Ok((menu, next))
+    Ok((menu.item(&quit).build()?, next))
 }
 
 fn project_title(project: &Project) -> String {
@@ -558,7 +625,6 @@ mod tests {
 
     #[test]
     fn tray_menu_builds_targets_rollback_and_status_items() {
-        let app = tauri::test::mock_app();
         let mut config = Config::default();
         let mut demo = project("demo", false, "http://127.0.0.1:3000");
         demo.environments
@@ -570,9 +636,11 @@ mod tests {
             project("other", false, "http://127.0.0.1:3001"),
         );
         let history = vec![record("demo", "prod", "dev")];
-        let (menu, state) =
-            build_menu(app.handle(), &config, &history, EngineState::Running, 3).unwrap();
-        assert_eq!(menu.items().unwrap().len(), 9);
+        let (plan, state) = plan_menu(&config, &history, EngineState::Running, 3);
+        assert_eq!(plan.projects.len(), 2);
+        assert_eq!(plan.status, "引擎运行中");
+        assert_eq!(plan.rollback_text, "切回上一环境：demo / prod");
+        assert!(plan.rollback_enabled);
         // Both environments of demo plus the single environment of other.
         assert_eq!(state.targets.len(), 3);
         assert!(state
@@ -584,6 +652,12 @@ mod tests {
         assert_eq!(rollback.environment, "prod");
         assert!(rollback.protected);
         // Current environments are checked and cannot be clicked again.
+        let current = plan.projects[0]
+            .environments
+            .iter()
+            .find(|environment| environment.checked)
+            .expect("checked current environment");
+        assert!(!current.enabled);
         assert_eq!(state.generation, 3);
     }
 
