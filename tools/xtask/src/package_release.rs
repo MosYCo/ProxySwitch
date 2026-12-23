@@ -350,6 +350,22 @@ fn package_windows(
     Ok(())
 }
 
+fn prepare_linux_stage(
+    source: &Path,
+    target: &BuildTarget,
+    binary: &Path,
+    work: &Path,
+) -> Result<PathBuf> {
+    let stage = work.join("stage");
+    common_stage(source, target, binary, &stage)?;
+    fs::copy(
+        source.join("assets/icons/128x128.png"),
+        stage.join("backswitch.png"),
+    )?;
+    fs::write(stage.join("backswitch.desktop"), desktop_entry())?;
+    Ok(stage)
+}
+
 fn package_linux(
     source: &Path,
     target: &BuildTarget,
@@ -362,12 +378,7 @@ fn package_linux(
     bundles: &[String],
 ) -> Result<()> {
     let arch = target_arch(&target.target)?;
-    let stage = work.join("stage");
-    common_stage(source, target, binary, &stage)?;
-    fs::copy(
-        source.join("assets/icons/128x128.png"),
-        stage.join("backswitch.png"),
-    )?;
+    let stage = prepare_linux_stage(source, target, binary, work)?;
 
     if bundles.iter().any(|bundle| bundle == "deb") {
         require_tools(&["dpkg-deb"])?;
@@ -799,4 +810,49 @@ pub fn package_cli(root: &Path, args: &[String]) -> Result<()> {
         let _ = fs::remove_dir_all(&output);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_rpm_stage_provides_desktop_file_icon_and_binaries() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir_all(source.join("licenses")).unwrap();
+        fs::create_dir_all(source.join("assets/icons")).unwrap();
+        fs::create_dir_all(source.join("binaries")).unwrap();
+        for name in ["LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"] {
+            fs::write(source.join(name), name).unwrap();
+        }
+        fs::write(source.join("licenses/CPUI-NOTICE.txt"), "notice").unwrap();
+        fs::write(source.join("assets/icons/128x128.png"), b"icon").unwrap();
+        fs::write(
+            source.join("binaries/caddy-x86_64-unknown-linux-gnu"),
+            b"caddy",
+        )
+        .unwrap();
+        let binary = root.path().join("backswitch");
+        fs::write(&binary, b"app").unwrap();
+        let target = BuildTarget {
+            id: "linux-x64".to_string(),
+            runner: "ubuntu-22.04".to_string(),
+            platform: "linux".to_string(),
+            target: "x86_64-unknown-linux-gnu".to_string(),
+            bundles: vec!["rpm".to_string()],
+        };
+        let work = root.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        let stage = prepare_linux_stage(&source, &target, &binary, &work).unwrap();
+        assert_eq!(
+            fs::read_to_string(stage.join("backswitch.desktop")).unwrap(),
+            desktop_entry()
+        );
+        assert_eq!(fs::read(stage.join("backswitch.png")).unwrap(), b"icon");
+        assert!(stage.join("backswitch").is_file());
+        assert!(stage.join("caddy").is_file());
+        assert!(rpm_spec("0.4.0", "x86_64").contains("%{stage_dir}/backswitch.desktop"));
+        assert!(rpm_spec("0.4.0", "x86_64").contains("%{stage_dir}/backswitch.png"));
+    }
 }
