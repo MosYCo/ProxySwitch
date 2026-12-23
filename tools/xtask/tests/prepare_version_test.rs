@@ -9,7 +9,7 @@ fn files() -> BTreeMap<String, String> {
         ),
         (
             "Cargo.lock",
-            "[[package]]\nname = \"other\"\nversion = \"0.2.1\"\n\n[[package]]\nname = \"backswitch\"\nversion = \"0.2.1\"\n",
+            "[[package]]\nname = \"other\"\nversion = \"0.2.1\"\n\n[[package]]\nname = \"backswitch\"\nversion = \"0.2.1\"\ndependencies = []\n",
         ),
         (
             "CHANGELOG.md",
@@ -51,6 +51,9 @@ fn version_preparation_changes_only_application_versions_and_preserves_release_n
     assert_eq!(plan.branch, "codex/prepare-0.2.2");
     assert!(plan.files["Cargo.toml"].contains("other = \"0.2.1\""));
     assert!(plan.files["Cargo.lock"].contains("name = \"other\"\nversion = \"0.2.1\""));
+    assert!(plan.files["Cargo.lock"]
+        .contains("name = \"backswitch\"\nversion = \"0.2.2\"\ndependencies = []"));
+    assert!(!plan.files["Cargo.lock"].contains("\"\""));
     assert!(plan.files["CHANGELOG.md"].contains("## [0.2.2] - 2026-10-23"));
     assert!(plan.files["CHANGELOG.md"].contains("## [0.2.1] - 2026-10-22\n\n- 保留旧版本说明。"));
     assert!(!plan.notes.contains("保留旧版本说明"));
@@ -62,7 +65,9 @@ fn version_preparation_changes_only_application_versions_and_preserves_release_n
         .collect();
     let crlf = plan_version(&crlf_source, "patch", "2026-10-23").unwrap();
     assert!(crlf.files["Cargo.toml"].contains("version = \"0.2.2\""));
-    assert!(crlf.files["Cargo.lock"].contains("version = \"0.2.2\""));
+    assert!(crlf.files["Cargo.lock"]
+        .contains("name = \"backswitch\"\r\nversion = \"0.2.2\"\r\ndependencies = []"));
+    assert!(!crlf.files["Cargo.lock"].contains("\"\""));
 }
 
 #[test]

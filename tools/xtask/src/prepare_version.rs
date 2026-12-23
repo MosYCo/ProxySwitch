@@ -129,7 +129,6 @@ fn replace_lock_version(cargo_lock: &str, version: &str) -> Result<String> {
     output.push_str(&cargo_lock[..whole.start()]);
     output.push_str(prefix.as_str());
     output.push_str(version);
-    output.push('"');
     output.push_str(&cargo_lock[whole.end()..]);
     Ok(output)
 }
