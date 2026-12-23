@@ -1,14 +1,10 @@
-# Dependencies
-node_modules/
-.pnpm-store/
-
 # Build outputs
-dist/
-artifacts/
+/target/
+/tools/signer/target/
+/dist/
+/artifacts/
 # Local development history; public release notes start at 0.1.0.
 /docs/history/
-src-tauri/target/
-src-tauri/gen/
 
 # Logs
 logs/
@@ -25,8 +21,8 @@ Thumbs.db
 # Config (user-specific)
 config.json
 
-# Tauri sidecar binaries (downloaded via scripts)
-src-tauri/binaries/
+# Caddy sidecar binaries (downloaded via scripts)
+/binaries/
 
 # Local agent state and credentials
 .agents/

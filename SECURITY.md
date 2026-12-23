@@ -11,14 +11,10 @@
 - 应用用于开发环境的本地代理管理。Caddy 管理接口应保持在回环地址，不要直接暴露到公网。
 - 项目监听地址和端口决定其他设备能否访问代理；请按自己的网络需求配置。
 - 配置和备份可能包含自定义 Header。请求日志会按设置脱敏查询参数，但不要将生产密钥写入截图、Issue 或演示配置。
-- `tests/fixtures/health-test.p12` 是公开的自动测试身份，其密码也公开。它只能用于本地测试，不能用作生产证书。
+- `tests/fixtures/health-test.p12` 是历史遗留的公开测试身份，其密码也公开，仅用于公开历史扫描例外，不能用作生产证书。当前 Rust TLS 测试在内存中生成临时自签名证书。
 
 ## 已知上游依赖限制
 
-2026-12-14 核查：`pnpm audit` 与 `pnpm audit --prod` 均未发现已知漏洞。
+依赖由 Cargo 锁文件固定，包含 CPUI 0.4.3、winit、softbuffer、tokio、reqwest、rustls、ed25519-dalek 等。此前基于旧版前端与 Tauri 工具链的 npm 依赖告警已随 React、Tailwind CSS、shadcn/ui 与 Playwright 相关依赖移除而消失。
 
-- 此前记录的 GLib 0.18.5 告警（[GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)）已随 GLib 0.22.11 升级修复。
-- `minimatch 9.x` 与 `glob 7.2.3` 告警随未使用的 ESLint 依赖移除而消失；研发工具链（shadcn → ts-morph）中的 `minimatch` 已升级到 11.0.13，覆盖新的低危公告。
-- `braces 3.0.3` 仍经 shadcn → micromatch 引入，但其公告 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) 已于 2026-10-23 被官方撤回。
-
-依赖升级后应重新运行 `pnpm audit`，并在发布前复查。
+发布签名辅助工具 `tools/signer` 使用 `minisign` crate，仅在发布构建时运行，不随安装包分发。依赖升级后应重新运行 `cargo xtask licenses` 与 `cargo test --workspace --locked`，并在发布前复查安全公告。
