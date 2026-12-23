@@ -160,8 +160,8 @@ CI 和 Release 共用 [构建目标清单](../.github/build-targets.json)，在�
 | --- | --- | --- | --- |
 | windows-x64 | windows-2022 | x86_64-pc-windows-msvc | NSIS EXE |
 | linux-x64 | ubuntu-22.04 | x86_64-unknown-linux-gnu | AppImage、DEB、RPM |
-| macos-arm64 | macos-15 | aarch64-apple-darwin | DMG + app.tar.gz |
-| macos-x64 | macos-15-intel | x86_64-apple-darwin | DMG + app.tar.gz |
+| macos-arm64 | macos-26 | aarch64-apple-darwin | DMG + app.tar.gz |
+| macos-x64 | macos-26-intel | x86_64-apple-darwin | DMG + app.tar.gz |
 
 每个目标检查 runner 架构与 Caddy sidecar 是否匹配，运行 `cargo test --workspace --locked`、`cargo build --locked`、`cargo fmt --all --check`、真实 Caddy 回归测试与许可证一致性检查。Linux 测试通过 Xvfb 运行。分支保护可要求汇总检查 `Checks passed` 成功。
 
