@@ -1,24 +1,7 @@
 version: 2
 updates:
-  - package-ecosystem: npm
-    directory: /
-    target-branch: develop
-    schedule:
-      interval: weekly
-      day: monday
-      time: "10:00"
-      timezone: Asia/Shanghai
-    open-pull-requests-limit: 3
-    groups:
-      npm-maintenance:
-        patterns: ["*"]
-        update-types: [minor, patch]
-      npm-security:
-        applies-to: security-updates
-        patterns: ["*"]
-        update-types: [minor, patch]
   - package-ecosystem: cargo
-    directory: /src-tauri
+    directory: /
     target-branch: develop
     schedule:
       interval: weekly

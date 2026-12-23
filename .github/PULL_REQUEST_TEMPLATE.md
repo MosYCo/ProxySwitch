@@ -3,7 +3,7 @@
 合并范围：
 
 - 功能、修复和维护 PR 以 `develop` 为目标，同一目标的小修改在本 PR 中继续完善，完成后 squash 合并。
-- 发布 PR 使用 `develop` → `master`，包含一致的四处版本号及中文更新日志，使用 merge commit 合并。
+- 发布 PR 使用 `develop` → `master`，包含一致的 `Cargo.toml`、`Cargo.lock` 版本号及中文更新日志，使用 merge commit 合并。
 - 面向 `master` 的紧急修复请说明同步回 `develop` 的安排。
 
 验证结果：
