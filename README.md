@@ -1,4 +1,4 @@
-<p align="center"><img src="src-tauri/icons/app-icon.svg" width="96" alt="BackSwitch" /></p>
+<p align="center"><img src="assets/icons/app-icon.svg" width="96" alt="BackSwitch" /></p>
 
 <h1 align="center">BackSwitch</h1>
 
@@ -13,9 +13,7 @@
   <a href="CONTRIBUTING.md">参与贡献</a>
 </p>
 
-前端只配置一个固定的本地代理入口，就能在开发、测试、预发布和生产后端之间切换，无需修改前端地址或重启开发服务。请求记录、代理状态与引擎日志集中在同一个桌面应用里，当前使用 Caddy 作为代理引擎。
-
-![项目总览](docs/screenshots/overview.png)
+前端只配置一个固定的本地代理入口，就能在开发、测试、预发布和生产后端之间切换，无需修改前端地址或重启开发服务。请求记录、代理状态与引擎日志集中在同一个原生桌面应用里，当前使用 Caddy 作为代理引擎，界面由 CPUI 原生 Rust 渲染。
 
 ## 为什么用 BackSwitch
 
@@ -58,25 +56,21 @@
 
 共用端口时，为所有相关项目开启路径前缀，例如 `http://localhost:8080/myapp/`。
 
-![请求记录](docs/screenshots/requests.png)
-
 ## 安装
 
 自动发布的安装包可在 [Releases](../../releases/latest) 下载，使用同页的 `SHA256SUMS.txt` 核对文件完整性。
 
 | 平台 | 架构 | 安装包 |
 | --- | --- | --- |
-| Windows | x64 | EXE、MSI |
-| Linux | x64 | AppImage、DEB、RPM |
-| macOS 11 及以上 | Apple Silicon（ARM64） | DMG |
-| macOS 11 及以上 | Intel（x64） | DMG |
+| Windows 10 及以上 | x64 | NSIS 安装程序（EXE） |
+| Linux（glibc 2.28 及以上） | x64 | AppImage、DEB、RPM |
+| macOS 13 及以上 | Apple Silicon（ARM64） | DMG |
+| macOS 13 及以上 | Intel（x64） | DMG |
 
-- Windows 已完成本地运行验证；请保持 WebView2 更新。登录自启目前仅支持 Windows。
-- macOS 构建使用 ad hoc 签名，尚未配置 Apple Developer ID 签名与公证；需要 Safari 16.4 同代及以后的系统 WebKit。
-- Linux 需要相应的现代 WebKitGTK；DEB / RPM 安装版通过发布页手动更新。
+- Windows 已完成本地运行验证；登录自启目前仅支持 Windows。
+- macOS 构建使用 ad hoc 签名，尚未配置 Apple Developer ID 签名与公证。
 - macOS / Linux 已通过 GitHub Actions 原生检查并生成安装包，仍需实际安装验证。
-
-从 0.2.1 及更早版本升级到 0.2.2 时应用标识已改为 BackSwitch，旧配置不会自动迁移。升级前请在旧版导出配置，升级后在新版导入，并按需重新开启自启；详见 [应用更新](docs/UPDATING.md) 中的「0.2.2 命名与数据目录变更」。
+- 从旧版本升级前请先在旧版导出配置，升级后在新版导入，并按需重新开启自启；详见 [应用更新](docs/UPDATING.md)。
 
 ## 数据与备份
 
@@ -90,36 +84,34 @@
 
 自动备份位于同目录的 `backups/`，默认保留最近 10 份，可在「设置 → 数据与备份」查看和复制路径。用户配置、备份和日志不随源码上传。
 
-![设置页](docs/screenshots/settings.png)
-
-> 截图使用示例数据，由 `docs/preview.html` 渲染实际界面组件，不包含用户的项目、地址或请求日志。
-
 ## 从源码运行
 
-安装 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/) 和 Rustup，并准备仓库固定的工具链：Node.js **24.18.0**、pnpm **11.10.0**、Rust **1.96.1**。
+安装 Rustup 并准备仓库固定的工具链 **Rust 1.96.1**；构建、下载、打包、发布与许可证工具均位于仓库内，通过 `cargo xtask` 调用。窗口与托盘需要系统桌面环境，Linux 需要 Wayland 或 X11 运行库（`libxkbcommon`、`libwayland-client`、`libx11`、`libfontconfig`、`libdbus` 等）。
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm download-caddy
-pnpm tauri:dev
+cargo xtask download-caddy
+cargo run --locked
 ```
 
-`pnpm download-caddy` 固定 Caddy **2.11.4**，核对官方 SHA-512、固定归档 SHA-256 和二进制 SHA-256；缓存可离线复用。完整环境、检查命令与升级步骤见 [开发文档](docs/DEVELOPMENT.md)。
+`cargo xtask download-caddy` 固定 Caddy **2.11.4**，核对官方 SHA-512、固定归档 SHA-256 和二进制 SHA-256；缓存可离线复用。`cargo run --locked` 直接运行原生 CPUI 桌面应用。完整环境、检查命令与升级步骤见 [开发文档](docs/DEVELOPMENT.md)。
 
 仓库默认分支为 `master`，用于稳定版本与发布；日常开发从 `develop` 创建短期分支，贡献 PR 面向 `develop`。
 
 ## 测试与打包
 
 ```sh
-pnpm test
-pnpm build
-cargo test --locked --manifest-path src-tauri/Cargo.toml
-pnpm tauri:build
+cargo test --workspace --locked
+cargo build --locked
+cargo fmt --all --check
+cargo xtask licenses
+cargo xtask check-public --history
 ```
 
-打包前会检查版本与更新日志并生成依赖许可声明，产物整理到 `artifacts/<版本>/<平台>/`，包含安装包、中文更新日志、许可证与 SHA-256 文件；已有平台的发布目录不会被覆盖。更新包与签名需要仓库 Secrets 中的签名私钥，配置与验证见 [应用更新](docs/UPDATING.md)。
+打包前会检查版本、更新日志与签名私钥，并生成依赖许可声明，产物整理到 `artifacts/<版本>/<平台>/`，包含平台安装包、中文更新日志、许可证与 SHA-256 文件；已有平台的发布目录不会被覆盖。
 
-GitHub Actions 在 PR 上运行三个目标的原生检查（Intel macOS 在合并后的推送中检查），推送与应用版本一致的 `v<版本>` 标签时运行完整四目标检查并构建三端安装包，完整成功后统一发布安装包、更新日志、许可证与 `latest.json`。
+需要安装包时明确执行 `cargo xtask release package`。默认选择当前主机对应的目标和格式，可用 `--target` 与 `--bundles` 指定；打包环境需要 NSIS（Windows）、`dpkg-deb` 与 `rpmbuild`（Linux）、`codesign` 与 `hdiutil`（macOS），AppImage 工具会在需要时下载并校验固定版本。更新签名需要仓库 Secrets 中的签名私钥，配置与验证见 [应用更新](docs/UPDATING.md)。
+
+GitHub Actions 在 PR 上运行三个目标的原生检查（Intel macOS 在合并后的推送与标签发布中检查），推送与应用版本一致的 `v<版本>` 标签时运行完整四目标检查并构建三端安装包，完整成功后统一发布安装包、更新日志、许可证与 `latest.json`。
 
 ## 文档
 
@@ -129,11 +121,11 @@ GitHub Actions 在 PR 上运行三个目标的原生检查（Intel macOS 在合�
 | [产品文档](docs/PRODUCT.md) | 功能范围、技术栈、界面与平台支持 |
 | [应用更新](docs/UPDATING.md) | 应用内更新、升级说明与发布签名配置 |
 | [开发文档](docs/DEVELOPMENT.md) | 固定工具链、检查命令、分支与发布流程 |
-| [界面组件维护](docs/UI.md) | 官方 shadcn/ui 组件的新增与升级 |
+| [界面实现](docs/UI.md) | CPUI 原生界面结构、组件约定与主题 |
 | [开源发布说明](docs/OPEN_SOURCE.md) | 首次公开与仓库设置 |
 
 ## 贡献与许可证
 
 问题和建议请使用仓库 Issue 模板，代码贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)；漏洞请按 [SECURITY.md](SECURITY.md) 私密反馈。
 
-原创代码和图标使用 [MIT License](LICENSE)。Caddy、界面组件及其他依赖保留各自许可证，详见 [第三方软件声明](THIRD_PARTY_NOTICES.md) 与 `licenses/` 目录。公开的 TLS 测试身份仅用于自动测试，不得用于生产环境。
+原创代码和图标使用 [MIT License](LICENSE)。CPUI、Caddy 及其他依赖保留各自许可证，详见 [第三方软件声明](THIRD_PARTY_NOTICES.md) 与 `licenses/` 目录。

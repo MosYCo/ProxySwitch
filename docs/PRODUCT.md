@@ -2,13 +2,13 @@
 
 ## 1. 产品概述
 
-**BackSwitch** 是面向前端开发的桌面端本地代理与环境切换工具。前端配置一个固定代理入口后，即可在开发、测试、预发布和生产后端之间切换，无需修改前端地址或重启开发服务。产品基于 Tauri 2 + React + Rust 构建，当前内置 Caddy 作为代理引擎。
+**BackSwitch** 是面向前端开发的桌面端本地代理与环境切换工具。前端配置一个固定代理入口后，即可在开发、测试、预发布和生产后端之间切换，无需修改前端地址或重启开发服务。产品使用 Rust 1.96.1 与原生 CPUI 0.4.3 即时模式界面库构建，不依赖 WebView；当前内置 Caddy 2.11.4 作为代理引擎。
 
 ### 1.1 核心价值
-- **开箱即用**: 内置 Caddy 二进制，用户无需单独安装
-- **可视化管理**: 图形界面管理多项目、多环境的代理配置
-- **一键切换**: 在不同后端环境（开发/测试/预发布/生产）之间快速切换
-- **实时监控**: 健康检查、延迟监控、日志查看
+- **开箱即用**：安装包内置 Caddy 二进制，用户无需单独安装
+- **可视化管理**：图形界面管理多项目、多环境的代理配置
+- **一键切换**：在不同后端环境（开发/测试/预发布/生产）之间快速切换
+- **实时监控**：健康检查、延迟监控、请求记录与日志查看
 
 ### 1.2 目标用户
 - 前端开发团队：需要在多个后端环境之间切换
@@ -19,43 +19,35 @@
 
 ## 2. 技术栈
 
-### 2.1 桌面框架
+### 2.1 桌面界面与运行时
 
 | 技术 | 版本 | 用途 |
-|------|------|------|
-| Tauri | 2.x | 桌面应用框架，窗口管理、系统托盘、IPC、应用更新 |
-| Rust | 1.96.1 | 后端逻辑、进程管理、配置存储 |
+| --- | --- | --- |
+| CPUI (`cpui`) | 0.4.3 | 原生 Rust 即时模式界面、窗口、输入、主题与无障碍树 |
+| CPUI Desktop (`cpui-desktop`) | 0.4.3 | 系统托盘、单实例与桌面集成 |
+| CPUI Icons / Render | 0.4.3 | 内置矢量图标与 CPU 渲染层（渲染层源自 Winc，Apache-2.0） |
+| Rust | 1.96.1 | 应用逻辑、代理管理、桌面界面与配置存储 |
+| Tokio | 1.x | 异步运行时、后台任务、健康检查与日志轮询 |
+| Caddy | 2.11.4 | 本地反向代理引擎（sidecar） |
 
-### 2.2 前端
+应用不链接 Tauri、WebView、React、Tailwind CSS 或 shadcn/ui。仓库的下载、打包、发布与许可证工具使用 `tools/xtask` 中的 Rust 实现（通过 `cargo xtask` 调用）；固定版本与命令见 [开发文档](DEVELOPMENT.md#固定工具链)。
 
-| 技术 | 版本 | 用途 |
-|------|------|------|
-| React | 19.x | UI 框架 |
-| TypeScript | 5.x | 类型安全 |
-| Vite | 6.x | 构建工具 |
-| Tailwind CSS | 4.x | 样式与主题映射 |
-| shadcn/ui | Radix Nova，CLI 4.22.1 | 官方基础组件，通过 CLI 管理源码 |
-| Lucide React | 随锁文件固定 | 图标库 |
-| React Router | 7.x | 应用入口路由，工作区在单页内切换视图 |
-
-Node.js、pnpm 和 Rust 的固定版本及运行命令见 [开发文档](DEVELOPMENT.md#固定工具链)，具体依赖版本以仓库清单和锁文件为准。
-
-### 2.3 Rust 依赖
+### 2.2 主要 Rust 依赖
 
 | Crate | 用途 |
-|-------|------|
-| `tauri` | 应用框架 |
-| `tauri-plugin-shell` | Sidecar 进程管理（Caddy）、打开发布页 |
-| `tauri-plugin-updater` | 更新检查、下载和签名校验 |
+| --- | --- |
+| `cpui` / `cpui-desktop` | 原生界面与桌面托盘 |
 | `serde` / `serde_json` | JSON 序列化 |
 | `tokio` | 异步运行时 |
 | `reqwest` | Caddy Admin API 和后端健康检查 |
 | `chrono` | 时间处理 |
 | `tracing` | 诊断日志 |
+| `ed25519-dalek` / `blake2` / `base64` | 更新包 minisign 签名验证 |
+| `url` / `dirs` / `uuid` / `anyhow` / `thiserror` | 地址解析、路径、标识与错误处理 |
 
-### 2.4 Sidecar
+### 2.3 Sidecar
 
-当前内置 Caddy 2.11.4，应用通过 Tauri sidecar 启动和管理它。下载器核对固定归档及二进制哈希；升级方式见 [Caddy 升级](DEVELOPMENT.md#caddy-升级)。
+当前内置 Caddy 2.11.4，应用在可执行文件同目录查找 `caddy` / `caddy.exe`（开发环境回退到 `binaries/caddy-<目标三元组>`），并通过 Caddy Admin API 管理它。下载器核对固定归档及二进制哈希；升级方式见 [Caddy 升级](DEVELOPMENT.md#caddy-升级)。
 
 ---
 
@@ -63,73 +55,61 @@ Node.js、pnpm 和 Rust 的固定版本及运行命令见 [开发文档](DEVELOP
 
 ### 3.1 设计主题
 
-界面支持浅色、深色及跟随系统主题，以紫色作为主色，使用侧栏组织项目与运行日志。品牌主题和业务布局集中在 `src/styles/app.css`，Tailwind 变量映射在 `src/index.css`。
+界面使用 CPUI 的浅色与深色主题（`Theme::light()` / `Theme::dark()`），默认跟随系统。侧栏组织项目导航、Caddy 状态、设置与更新入口；主工作区展示总览、项目配置或运行日志。
 
-### 3.2 色彩系统
+### 3.2 颜色与样式
 
-| 用途 | 主题变量 |
-|------|----------|
-| 页面与卡片 | `--background`、`--card` |
-| 正文与辅助文字 | `--foreground`、`--muted-foreground` |
-| 主操作、当前选择与焦点 | `--primary`、`--ring` |
-| 成功、警告、错误、信息 | `--success`、`--warning`、`--destructive`、`--info` |
-| 导航 | `--sidebar` 及其配套变量 |
-
-深浅主题分别定义颜色；具体值以 `src/styles/app.css` 为准。状态颜色通过业务组件的 `className` 使用，不扩展官方基础组件的变体。
+- 颜色从 `ui.theme()` 读取：`background`、`foreground`、`surface`、`muted`、`muted_foreground`、`border`、`border_strong`、`accent`、`accent_foreground`、`danger`、`success`、`warning` 等。
+- 状态徽标使用 `Tone::{Neutral, Accent, Success, Warning, Danger}`；弹窗、卡片、输入框、标签页和列表使用 CPUI 内置圆角、间距、字号与焦点环。
+- 不使用自定义 CSS/HTML；业务样式通过 `cpui::Style` 与主题变量组合在 `src/ui/` 中。
 
 ### 3.3 字体
 
-| 用途 | 字体族 |
-|------|--------|
-| 正文与标题 | Geist Variable，回退 sans-serif |
-| 代码与数据 | Cascadia Code、SFMono-Regular、Consolas、monospace |
+界面文字使用 CPUI 按平台选择的系统默认 UI 字体与等宽字体：Windows 为 Segoe UI（中文回退 Microsoft YaHei）与 Cascadia Mono/Consolas；macOS 为 SF Pro（中文回退 PingFang SC）与 SF Mono/Menlo；Linux 由 fontconfig 解析 sans-serif/monospace。代码、地址、端口与日志使用 `.mono()`。字号统一使用 CPUI 主题字阶：正文 14/13、辅助 12/11、标题 18/17、页面标题 24/22（斜线前后分别为非 macOS / macOS），并随系统文字缩放；仅总览统计主数字保留 27px 展示字号。
 
 ### 3.4 间距与尺寸
 
-主窗口默认 1200 × 800，最小 900 × 600，可调整大小。工作区使用响应式网格，窄窗口中的表单和详情可以滚动；弹窗保存按钮保持可访问。尺寸与圆角使用官方组件属性及业务布局类，不将历史设计稿的固定尺寸作为组件约束。
+主窗口默认 1200 × 800，最小 900 × 600，可调整大小。侧栏展开宽度 260，收起宽度 62；内容滚动区随窗口变化。弹窗与设置 Sheet 内部可滚动，底部操作按钮保持可见。
 
 ### 3.5 状态展示
 
-当前环境以主色边框、侧边标记和实心标签突出显示。项目启用且引擎运行时显示「正在使用 · 当前转发」；项目停用或引擎停止时显示「已选择 · 待生效」。其他环境显示「未使用」，健康检查状态独立展示。
+当前环境以强调边框、标记与「正在使用 · 当前转发」徽标突出显示。只有项目启用、引擎活动且管理接口读到的路由与当前配置一致时才显示「当前转发」；引擎停止或项目停用显示「已选择 · 待生效」；其他环境显示「未使用」。进程、管理接口、路由生效与后端健康分别展示。
 
 ### 3.6 组件规范
 
-基础组件使用官方 shadcn/ui Radix Nova 源码。页面通过 Button、Card、Field、Sidebar、Tabs、ToggleGroup、Collapsible、InputGroup 等组件组合业务交互。通知使用 Sonner 并跟随应用主题；表单在调用层禁用自动填充。
-
-组件新增、升级和来源校验见 [界面组件维护](UI.md)。
+界面全部由 CPUI 组件组合实现：`ui.button`、`ui.text_input`、`ui.textarea`、`ui.select`、`ui.switch`、`ui.checkbox`、`ui.tabs`、`ui.segmented`、`ui.collapsible`、`ui.list`、`ui.popover`、`ui.dropdown_menu`、`ui.dialog`、`ui.sheet`、`ui.alert_dialog`、`ui.toast`。界面约定见 [界面实现](UI.md)。
 
 ---
 
 ## 4. 页面结构
 
-### 4.1 Dashboard（唯一页面）
+### 4.1 视图
 
 | 视图 | 内容与操作 |
-|------|------------|
+| --- | --- |
 | 项目总览 | 项目、环境、健康检查与端口统计；项目状态卡片；新建项目 |
-| 项目配置 | 当前项目的启停、完整代理入口、编辑与重载；环境搜索、筛选、切换及编辑 |
-| 运行日志 | 请求记录、软件事件、Caddy 运行日志；按项目、关键词、异常或级别筛选 |
+| 项目配置 | 当前项目的启停、完整代理入口、编辑与重载；环境搜索、筛选、切换、复制与编辑；切换历史与回滚 |
+| 运行日志 | 请求记录与软件/Caddy 运行日志；按项目、关键词、异常或级别筛选；日志详情弹窗 |
 
-侧栏提供视图导航、项目入口、Caddy 启停与重启、设置、应用更新和主题切换。桌面端可收起为图标栏，支持 `Ctrl+B`（macOS 为 `⌘B`）并记住布局；窄视口使用侧栏抽屉。
+侧栏提供视图导航、项目快速搜索与选择、Caddy 启停与重启、设置、应用更新和主题选择。展开状态由本地偏好保存，可收起为图标栏；顶栏提供刷新工作台与主题切换。
 
-### 4.2 组件职责
+### 4.2 组件职责（Rust 模块）
 
-| 组件 | 职责 |
-|------|------|
-| `Sidebar` / `WorkspaceHeader` | 工作区导航、引擎操作、事件订阅状态、刷新 |
-| `StatsBar` / `ProjectOverview` | 汇总统计与项目状态卡片 |
-| `ProjectToolbar` / `EnvironmentCard` | 项目启停、代理入口、环境配置与使用状态 |
-| `LogViewer` / `RequestLog` | 请求与事件筛选、耗时、原始日志详情 |
-| `ProjectDialog` / `EnvironmentDialog` | 创建、编辑、删除项目或环境 |
-| `SettingsDialog` / `UpdateDialog` | 应用设置、数据管理与应用更新 |
+| 模块 | 职责 |
+| --- | --- |
+| `src/ui/sidebar.rs` | 品牌、导航、项目列表、Caddy 状态卡、设置/更新入口、顶栏面包屑与主题选择 |
+| `src/ui/overview.rs` | 汇总统计、错误提示、项目卡片与空状态 |
+| `src/ui/project.rs` | 项目工具栏、入口与后端信息、环境筛选/卡片、切换历史 |
+| `src/ui/logs_view.rs` | 请求记录与运行日志筛选、虚拟列表、日志详情弹窗 |
+| `src/ui/settings_view.rs` | 设置 Sheet 的五个分类与数据/备份操作 |
+| `src/ui/dialogs.rs` | 项目/环境编辑、图标选择器、更新、受保护切换、外部写入确认 |
+| `src/ui/forms.rs` | 表单状态、校验与序列化回模型 |
 
-### 4.3 统一设置
+### 4.3 设置面板
 
-侧栏「设置」打开按分类组织的设置面板，包含启动与退出、请求与日志、健康检查、代理默认值、Caddy 引擎、数据与备份。保存前在分类之间切换保留草稿，关闭时提示未保存的修改；最小窗口下内容滚动，保存按钮保持可见。
+侧栏「设置」打开 Sheet，包含常规、日志、健康检查、引擎与代理、数据与备份：启动与退出、请求日志缓存与脱敏、健康检查间隔/超时/路径/状态码、代理默认超时与 Header、Caddy 自动恢复、导入导出、备份数量与恢复。
 
-配置存储新增 `settings`，旧配置自动补齐默认值。代理参数按全局、项目、环境依次覆盖；健康检查的路径、超时、状态码和回退选项也可按项目及环境覆盖。全局健康检查开关作为总开关，未启用检查的环境不会持续显示待检测。
-
-请求日志支持采集开关、100–10000 条每来源缓存、慢请求阈值、忽略路径、查询参数脱敏及磁盘保留期限。脱敏发生在请求摘要生成、事件发送及磁盘写入之前；保留天数默认 0，不自动清理既有日志。引擎日志级别与访问日志独立配置。
+配置存储中的 `settings` 字段在旧配置中自动补齐默认值。代理参数按全局 → 项目 → 环境依次覆盖；健康检查的路径、超时、状态码与回退选项也可按项目及环境覆盖。
 
 数据操作支持导入预览、同名项目合并覆盖或全部替换，以及单项目/全部项目导出到下载目录。修改前默认自动备份，备份数量可配置；恢复可选择仅项目，或连同应用设置恢复。运行时配置变更仍经过 Caddy 确认和失败回滚，停止引擎时可离线保存。
 
@@ -140,15 +120,15 @@ Windows 登录自启仅在用户保存该选项后修改当前用户的启动项
 ### 5.1 数据模型
 
 | 模型 | 主要内容 |
-|------|----------|
+| --- | --- |
 | `Config` | 应用设置、Caddy 管理地址、项目集合 |
-| `Project` | 名称、图标、监听端口、启停状态、匹配与转发前缀、代理与健康检查覆盖、环境集合、当前选择 |
-| `Environment` | 后端地址、图标、描述、HTTPS 证书校验选项、代理与健康检查覆盖 |
+| `Project` | 名称、图标、监听端口、启停状态、固定托盘、路径/转发前缀、代理与健康检查覆盖、环境集合、当前选择 |
+| `Environment` | 后端地址、图标、描述、HTTPS 证书校验选项、受保护标记、代理与健康检查覆盖 |
 | `HealthStatus` | 健康状态、检查时间、延迟、错误原因 |
 | `LogEntry` | 单调递增 ID、时间、级别、分类、摘要、原始数据 |
 | `CaddyStatus` | 托管进程运行状态、管理接口可达性、PID、运行时长、错误原因 |
 
-完整字段以 `src-tauri/src/model.rs`、`src-tauri/src/preferences.rs` 和 `src/api/types.ts` 为准。
+完整字段以 `src/model.rs`、`src/preferences.rs` 为准。
 
 ### 5.2 配置存储 (Store)
 
@@ -170,7 +150,7 @@ Windows 登录自启仅在用户保存该选项后修改当前用户的启动项
 
 客户端通过 HTTP `GET /config/` 读取配置、`POST /load` 加载完整配置，单次请求超时 10 秒。管理接口请求不走系统代理或自动重定向。
 
-**外部实例的配置边界**：管理地址上存在可达的外部 Caddy 时，应用仍可通过 Admin API 保存、切换和重载代理配置。这些操作会用 BackSwitch 生成的完整配置替换该实例的运行配置，不会合并外部自定义路由。停止、退出和安装应用更新只停止本应用托管的子进程；外部实例的 stdout / stderr 不会被采集为请求记录或引擎日志。
+**外部实例的配置边界**：管理地址上存在可达的外部 Caddy 时，应用仍可通过 Admin API 保存、切换和重载代理配置。这些操作会用 BackSwitch 生成的完整配置替换该实例的运行配置，不会合并外部自定义路由。停止、退出和安装应用更新只停止本应用托管的子进程；外部实例的 stdout / stderr 不会被采集为请求记录或引擎日志。外部写入默认只读，必须经界面或托盘确认具体操作、目标与替换范围后才会提交。
 
 #### 5.3.3 配置生成 (Generator)
 
@@ -192,7 +172,7 @@ Windows 登录自启仅在用户保存该选项后修改当前用户的启动项
 
 ### 5.5 日志系统 (Logger)
 
-运行日志默认展示「请求记录」，并可切换「软件事件」「Caddy 运行日志」。请求记录展示项目、环境、后端、方法、原始 URI、响应码、耗时和来源，支持项目与异常筛选。历史记录按请求发生时的快照展示，不根据当前配置猜测归属。
+运行日志默认展示「请求记录」，并可切换「软件日志」「Caddy 日志」。请求记录展示项目、环境、后端、方法、原始 URI、响应码、耗时和来源，支持项目与异常筛选。历史记录按请求发生时的快照展示，不根据当前配置猜测归属。
 
 软件事件与 Caddy 两个来源默认各保留最近 500 条，可调整到 100–10000 条；Caddy 来源包含访问请求和引擎日志。单调递增 ID 用于实时推送和快照合并去重，清空游标阻止旧快照带回记录。默认收起成功的管理接口轮询及调试记录，保留警告、错误与失败请求；连续相同事件可合并计数，访问请求逐条展示。
 
@@ -201,7 +181,7 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 ### 5.6 输入验证 (Validation)
 
 | 字段 | 规则 |
-|------|------|
+| --- | --- |
 | 项目名、环境名 | 不能为空，不能含 `/ ? #` 和空白字符；项目名唯一，环境名在项目内唯一 |
 | 监听端口 | `:port`，端口 1–65535 |
 | 后端地址 | `http(s)://host[:port][/path]` 或 `host:port`，支持带方括号的 IPv6；不能包含认证信息、查询参数或片段 |
@@ -211,24 +191,27 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 
 地址校验只检查格式，不要求后端当前可访问或域名已能解析。连通性由健康检查展示。
 
-### 5.7 Tauri Commands (IPC 接口)
+### 5.7 后台服务接口 (Service)
 
-前端通过 `invoke()` 访问项目与环境、代理、健康检查、日志、设置、数据与备份及应用更新。环境读取包含项目名和环境名两个参数。具体封装见 `src/api/client.ts` 和 `src/api/updater.ts`，命令在 `src-tauri/src/main.rs` 注册。
+界面通过 `DesktopApp` 持有的后台未来与 `src/service.rs`、`src/settings.rs` 的异步函数交互：项目、环境、代理启停、健康检查、日志分页、设置、数据与备份、应用更新。所有配置写入均经过 `src/configuration.rs` 的操作锁、外部写入确认与失败回滚。界面不直接访问持久化文件或 Caddy 进程。
 
-### 5.8 Tauri Events (事件推送)
+### 5.8 事件推送 (EventHub)
 
-后端通过 Tauri `emit()` 推送事件，前端通过 `useAppEvents` 和日志订阅接收，不建立 WebSocket 连接。订阅失败会清理已注册监听器并重试。
+后台任务通过 `src/events.rs` 的 `EventHub` 发送 `AppEvent`，并调用 CPUI `Waker` 唤醒界面；`DesktopApp::update` 合并日志批并刷新对应数据，`App::ui` 负责绘制。不建立 WebSocket 或本地 IPC 端口。
 
-| 事件名 | 触发时机 |
-|--------|----------|
-| `environment-switched` | 环境切换成功 |
-| `proxy-restarted` | 代理配置重载成功 |
-| `config-changed` | 项目、环境或应用配置变化 |
-| `health-updated` | 健康检查完成 |
-| `health-changed` | 健康状态或错误原因变化 |
-| `log-created` | 新日志产生 |
-| `logs-cleared` | 按来源清空会话缓存，附带清空游标 |
-| `caddy-status-changed` | Caddy 启停或托管进程退出 |
+| 事件 | 触发时机 |
+| --- | --- |
+| `EnvironmentSwitched` | 环境切换成功 |
+| `ProxyRestarted` | 代理配置重载成功 |
+| `ConfigChanged` | 项目、环境或应用配置变化 |
+| `HealthUpdated` | 健康检查完成 |
+| `HealthChanged` | 健康状态或错误原因变化 |
+| `LogCreated` | 新日志产生 |
+| `LogsCleared` | 按来源清空会话缓存，附带清空游标 |
+| `CaddyStatusChanged` | Caddy 启停或托管进程退出 |
+| `SwitchHistoryChanged` | 切换历史更新 |
+| `TraySwitchRequested` / `TraySwitchFailed` | 托盘切换需要主窗口确认或失败 |
+| `Tick` | 周期刷新引擎、日志和托盘状态 |
 
 ---
 
@@ -236,12 +219,13 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 
 ### 6.1 托盘菜单
 
-托盘菜单包含「显示主窗口」和「退出」。引擎启停和项目环境切换在应用主窗口中操作。
+托盘菜单包含「显示主窗口」、引擎状态、切换回上一环境，以及最多 5 个项目的子菜单。固定项目与最近切换的项目优先排列，每个项目列出最多 6 个环境并显示当前环境。
 
 ### 6.2 窗口行为
 - 关闭窗口 → 默认隐藏到托盘，可在设置中改为退出
-- 左键单击或双击托盘图标 → 显示窗口
-- 退出菜单 → 尝试停止托管 Caddy 并退出；停止失败会记录日志
+- 左键单击托盘图标 → 显示并聚焦主窗口
+- 退出菜单 → 停止托管 Caddy 并退出；停止失败会记录日志
+- 托盘直接切换受保护环境、遇到外部 Caddy 或引擎不可用时不会直接写入，会打开主窗口确认或显示失败原因
 
 ---
 
@@ -249,10 +233,10 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 
 ### 7.1 Sidecar 二进制
 
-统一下载命令为 `pnpm download-caddy`，PowerShell 和 Shell 入口均调用同一份 Node.js 实现。下载脚本固定版本并核对官方 SHA-512、归档 SHA-256 和二进制 SHA-256，已验证缓存可离线复用。
+统一下载命令为 `cargo xtask download-caddy`，PowerShell 和 Shell 入口均调用同一份 Rust 实现。下载脚本固定版本并核对官方 SHA-512、归档 SHA-256 和二进制 SHA-256，已验证缓存可离线复用；文件放在根目录 `binaries/`。
 
 | 平台 | Sidecar 文件名 |
-|------|----------------|
+| --- | --- |
 | Linux x64 | `caddy-x86_64-unknown-linux-gnu` |
 | Windows x64 | `caddy-x86_64-pc-windows-msvc.exe` |
 | macOS Intel | `caddy-x86_64-apple-darwin` |
@@ -261,19 +245,19 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 ### 7.2 安装与更新
 
 | 平台 | 安装包 | 应用内更新 |
-|------|--------|------------|
-| Windows x64 | EXE、MSI | 支持 |
+| --- | --- | --- |
+| Windows x64 | NSIS EXE | 支持（静默安装） |
 | Linux x64 | AppImage、DEB、RPM | AppImage 支持；DEB / RPM 从发布页手动安装 |
-| macOS Apple Silicon / Intel | DMG | 支持 |
+| macOS Apple Silicon / Intel | DMG | 支持（替换 `.app`） |
 
-应用自动检查正式版本，支持查看更新说明、下载进度、后台下载、失败重试与安装确认。下载通过签名校验后才可安装；安装前备份配置并停止托管代理，安装失败时尝试恢复代理。开发模式不检查或安装更新，详见 [应用更新](UPDATING.md)。
+应用自动检查正式版本，支持查看更新说明、下载进度、失败重试与安装确认。下载通过签名校验后才可安装；安装前备份配置并停止托管代理，安装失败时尝试恢复代理。开发模式不检查或安装更新，详见 [应用更新](UPDATING.md)。
 
-发布构建校验版本和更新日志，整理安装包、许可证、签名更新包和 SHA-256 清单；所有目标成功后才公开 Release。流程见 [开发文档](DEVELOPMENT.md#发布)。
+发布构建使用 `cargo xtask release package`，按平台生成安装包、签名更新包、中文更新说明、许可证与 SHA-256 清单；所有目标成功后才公开 Release。流程见 [开发文档](DEVELOPMENT.md#发布)。
 
 ### 7.3 配置文件位置
 
 | 平台 | 路径 |
-|------|------|
+| --- | --- |
 | Linux | `~/.config/com.backswitch.desktop/config.json` |
 | macOS | `~/Library/Application Support/com.backswitch.desktop/config.json` |
 | Windows | `%APPDATA%\com.backswitch.desktop\config.json` |
@@ -286,6 +270,6 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 
 - Windows 已完成本地运行验证；四个原生目标有 CI 检查和安装包构建，macOS / Linux 仍需实际安装验证。
 - macOS 当前使用 ad hoc 签名，未配置 Developer ID 签名和 Apple 公证；登录自启仅支持 Windows。
-- React 19 和 Tailwind CSS 4 需要现代 WebView：Windows 应保持 WebView2 更新，macOS / Linux 需要 Safari 16.4 同代及以后的 WebKit 能力。
+- 应用要求 Windows 10 及以上、macOS 13 及以上或 Linux glibc 2.28 及以上；Linux 需要 Wayland 或 X11 桌面会话与常见桌面运行库。
 - 切换环境后新请求使用所选后端，已有 WebSocket、SSE 等长连接需要重连。
 - 当前仅支持 Caddy 引擎。

@@ -1,0 +1,52 @@
+[package]
+name = "backswitch"
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.96"
+license = "MIT"
+description = "BackSwitch - Local proxy and backend environment switcher"
+authors = ["Moss"]
+default-run = "backswitch"
+
+[lib]
+name = "backswitch"
+path = "src/lib.rs"
+
+[[bin]]
+name = "backswitch"
+path = "src/main.rs"
+
+[dependencies]
+cpui = "0.4.3"
+cpui-desktop = "0.4.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.13", features = ["json"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+thiserror = "2"
+url = "2"
+dirs = "6"
+ed25519-dalek = "2"
+blake2 = "0.10"
+base64 = "0.22"
+
+[dev-dependencies]
+rustls = "0.23"
+tokio-rustls = "0.26"
+rcgen = "0.14"
+socket2 = "0.6"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Networking_WinSock"] }
+
+[workspace]
+resolver = "2"
+members = ["tools/xtask"]
+exclude = ["tools/signer"]
+default-members = ["."]
