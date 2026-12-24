@@ -43,23 +43,17 @@ fn installers(id: &str) -> Vec<&'static str> {
     }
 }
 
-fn published_installers() -> Vec<String> {
-    [
-        "BackSwitch_0.1.0_x64-setup.exe",
-        "BackSwitch_0.1.0_amd64.deb",
-        "BackSwitch-0.1.0-1.x86_64.rpm",
-        "BackSwitch_0.1.0_amd64.AppImage",
-        "BackSwitch_0.1.0_aarch64.dmg",
-        "BackSwitch_0.1.0_x64.dmg",
-    ]
-    .iter()
-    .map(|name| name.to_string())
-    .collect()
+fn published_installers(targets: &[BuildTarget]) -> Vec<String> {
+    let mut names = Vec::new();
+    for target in targets {
+        names.extend(installers(&target.id).into_iter().map(str::to_string));
+    }
+    names
 }
 
 fn published_updater_files(targets: &[BuildTarget]) -> Vec<String> {
     let mut files = Vec::new();
-    for name in published_installers() {
+    for name in published_installers(targets) {
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".exe") || lower.ends_with(".msi") || lower.ends_with(".appimage") {
             files.push(format!("{name}.sig"));
@@ -74,6 +68,27 @@ fn published_updater_files(targets: &[BuildTarget]) -> Vec<String> {
     }
     files.push("latest.json".to_string());
     files
+}
+
+fn published_platform_keys(targets: &[BuildTarget]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for target in targets {
+        match target.id.as_str() {
+            "windows-x64" => {
+                keys.push("windows-x86_64".to_string());
+                keys.push("windows-x86_64-nsis".to_string());
+            }
+            "linux-x64" => {
+                keys.push("linux-x86_64".to_string());
+                keys.push("linux-x86_64-appimage".to_string());
+            }
+            "macos-arm64" => keys.push("darwin-aarch64".to_string()),
+            "macos-x64" => keys.push("darwin-x86_64".to_string()),
+            other => panic!("unexpected target {other}"),
+        }
+    }
+    keys.sort();
+    keys
 }
 
 struct Fixture {
@@ -169,8 +184,15 @@ fn merge(fixture: &Fixture, signer: &TestSigner) -> anyhow::Result<Vec<String>> 
 
 #[test]
 fn installer_names_cover_windows_macos_and_linux_including_rpm() {
-    for name in published_installers() {
-        assert!(is_current_installer(&name, VERSION), "{name}");
+    for name in [
+        "BackSwitch_0.1.0_x64-setup.exe",
+        "BackSwitch_0.1.0_amd64.deb",
+        "BackSwitch-0.1.0-1.x86_64.rpm",
+        "BackSwitch_0.1.0_amd64.AppImage",
+        "BackSwitch_0.1.0_aarch64.dmg",
+        "BackSwitch_0.1.0_x64.dmg",
+    ] {
+        assert!(is_current_installer(name, VERSION), "{name}");
     }
     for name in [
         "BackSwitch_0.1.01_x64.dmg",
@@ -186,11 +208,13 @@ fn installer_names_cover_windows_macos_and_linux_including_rpm() {
 
 #[test]
 fn public_filenames_match_github_download_names_and_reject_renamed_characters() {
-    let published: Vec<String> = published_installers()
-        .into_iter()
-        .map(|name| public_release_name(&name).unwrap())
+    let targets = build_targets(&util::project_root()).unwrap();
+    let installer_names = published_installers(&targets);
+    let published: Vec<String> = installer_names
+        .iter()
+        .map(|name| public_release_name(name).unwrap())
         .collect();
-    assert_eq!(published, published_installers());
+    assert_eq!(published, installer_names);
     for name in common_release_files(VERSION) {
         assert_eq!(public_release_name(&name).unwrap(), name);
     }
@@ -250,7 +274,7 @@ fn publication_preserves_every_installer_and_emits_complete_sha256_manifest() {
     let names = merge(&fixture, &signer).unwrap();
     let targets = build_targets(&util::project_root()).unwrap();
     let mut expected = Vec::new();
-    expected.extend(published_installers());
+    expected.extend(published_installers(&targets));
     expected.extend(published_updater_files(&targets));
     expected.extend(common_release_files(VERSION));
     expected.sort();
@@ -280,19 +304,9 @@ fn publication_preserves_every_installer_and_emits_complete_sha256_manifest() {
             .unwrap();
     assert_eq!(manifest["version"], VERSION);
     let platforms = manifest["platforms"].as_object().unwrap();
-    let mut keys: Vec<&String> = platforms.keys().collect();
+    let mut keys: Vec<String> = platforms.keys().cloned().collect();
     keys.sort();
-    assert_eq!(
-        keys,
-        vec![
-            "darwin-aarch64",
-            "darwin-x86_64",
-            "linux-x86_64",
-            "linux-x86_64-appimage",
-            "windows-x86_64",
-            "windows-x86_64-nsis",
-        ]
-    );
+    assert_eq!(keys, published_platform_keys(&targets));
     for entry in platforms.values() {
         let url = entry["url"].as_str().unwrap();
         let name = url.rsplit('/').next().unwrap();
@@ -312,7 +326,7 @@ fn publication_rejects_incomplete_inconsistent_altered_or_ambiguous_artifacts() 
     let cases: Vec<(&str, fn(&Path), &str)> = vec![
         (
             "missing platform",
-            |input| fs::remove_dir_all(input.join("macos-x64")).unwrap(),
+            |input| fs::remove_dir_all(input.join("windows-x64")).unwrap(),
             "Missing or unexpected platform",
         ),
         (
@@ -343,19 +357,6 @@ fn publication_rejects_incomplete_inconsistent_altered_or_ambiguous_artifacts() 
                 refresh_sums(&directory);
             },
             "Missing installer format: rpm",
-        ),
-        (
-            "colliding architecture names",
-            |input| {
-                let directory = input.join("macos-x64");
-                fs::rename(
-                    directory.join("BackSwitch_0.1.0_x64.dmg"),
-                    directory.join("BackSwitch_0.1.0_aarch64.dmg"),
-                )
-                .unwrap();
-                refresh_sums(&directory);
-            },
-            "Duplicate installer name",
         ),
         (
             "path traversal",

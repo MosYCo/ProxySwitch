@@ -58,7 +58,7 @@ cargo xtask licenses
 
 - `cargo test --workspace --locked` 运行应用与 `tools/xtask` 的 Rust 测试，覆盖发布、下载、打包、签名校验、公开内容规则与真实 Caddy 集成测试；测试在临时目录和随机回环端口运行，不触碰用户配置。Linux 无显示环境时使用 `xvfb-run` 运行。
 - `cargo fmt --all --check` 检查应用、界面与工具代码格式。
-- 依赖许可清单覆盖 `Cargo.lock` 中所有平台的依赖（包括构建与测试依赖），四个平台生成同一份 `licenses/DEPENDENCIES.txt`；CI 重新生成后检查与提交文件一致。
+- 依赖许可清单覆盖 `Cargo.lock` 中所有平台的依赖（包括构建与测试依赖），各平台生成同一份 `licenses/DEPENDENCIES.txt`；CI 重新生成后检查与提交文件一致。
 - 公开内容检查会读取当前待提交文件与所有可达的 Git 历史对象，报告常见密钥格式、私人证书和个人绝对路径；报告不输出匹配到的密钥值。这是模式检查，不能替代对示例配置、截图和提交历史的人工审查。
 
 ## Caddy 升级
@@ -116,16 +116,16 @@ cargo xtask release github tag --version 0.2.2 --sha <发布合并SHA> --pr <发
 cargo xtask release github status --version 0.2.2
 ```
 
-工具要求完整 CI 成功，拒绝来源仓库不符、head/base 变化、未解决讨论、要求修改的审查结果和不满足分支保护的 PR。它只允许短期分支向 `develop` 做 squash 合并，以及 `develop` 向 `master` 做 merge 合并。工具不代替代码审查，也不伪造正式 Approve：作者无法批准自己的 PR；如保护规则要求其他人批准，仍必须满足该要求。
+发布 PR 合并工具要求复用同一提交在 `develop` 的完整推送 CI 成功，其他 PR 要求其对应完整检查成功；拒绝来源仓库不符、head/base 变化、未解决讨论、要求修改的审查结果和不满足分支保护的 PR。它只允许短期分支向 `develop` 做 squash 合并，以及 `develop` 向 `master` 做 merge 合并。工具不代替代码审查，也不伪造正式 Approve：作者无法批准自己的 PR；如保护规则要求其他人批准，仍必须满足该要求。
 
-创建标签前再次核对发布 PR、两父提交的合并历史、`master` 当前 SHA、`Cargo.toml` 与 `Cargo.lock` 两处版本、中文更新日志及合并后的完整 CI。已有标签仅在指向相同提交时作为重试返回，绝不移动或覆盖。标签使用本地用户凭据创建，因此可以触发现有 `push: tags` Release 工作流；Actions 的 `GITHUB_TOKEN` 创建标签不会触发后续工作流，工具会拒绝在 Actions 中执行此操作。
+创建标签前再次核对发布 PR、两父提交的合并历史、`master` 当前 SHA、`Cargo.toml` 与 `Cargo.lock` 两处版本、中文更新日志及合并后的完整推送 CI。已有标签仅在指向相同提交时作为重试返回，绝不移动或覆盖。标签使用本地用户凭据创建，因此可以触发现有 `push: tags` Release 工作流；Actions 的 `GITHUB_TOKEN` 创建标签不会触发后续工作流，工具会拒绝在 Actions 中执行此操作。
 
 `status` 只读报告构建进度和发布附件，不代表下载与安装验证已通过。发布执行者还需核对公开 Release 的版本、各平台附件、`SHA256SUMS.txt`、更新签名及 `latest.json`，再交付下载链接；安装体验的验证范围应如实说明。
 
 ### 手动发布步骤
 
 1. 从 `develop` 创建发布准备分支，例如 `codex/prepare-0.2.1`。将「未发布」中的实际变更整理为带日期的版本条目，同步 `Cargo.toml`、`Cargo.lock`，经 PR 合入 `develop`。
-2. 确认发布范围和验证结果，创建 `develop` → `master` 的发布 PR；完整 CI 通过后使用 **Create a merge commit** 合并。合并 PR 本身不生成安装包。
+2. 确认发布范围和验证结果，创建 `develop` → `master` 的发布 PR；发布 PR 只运行轻量检查并复用同一提交在 `develop` 的推送 CI，确认通过后使用 **Create a merge commit** 合并。合并 PR 本身不生成安装包。
 3. 仅在明确要求发布时同步 `master`，核对版本与更新日志，在合并提交创建并推送 `v<版本>` 标签。Release 工作流检查提交已进入 `master`，再构建与发布安装包。
 4. 验证 Release 下载、首次安装、覆盖安装和应用内更新。开始下一轮开发时继续从 `develop` 创建短期分支。
 
@@ -146,7 +146,7 @@ git push github v0.2.1
 - 将应用二进制与对应目标的 Caddy sidecar 整理到临时目录，并按平台生成安装包：
   - Windows x64：使用 `makensis` 编译 `packaging/windows/installer.nsi`，生成 `BackSwitch_<版本>_x64-setup.exe`；安装与卸载前停止安装目录中的 Caddy，并尝试结束正在运行的 BackSwitch。
   - Linux x64：生成 `BackSwitch_<版本>_amd64.deb`、`BackSwitch-<版本>-1.x86_64.rpm` 与 `BackSwitch_<版本>_amd64.AppImage`。
-  - macOS：生成 `BackSwitch.app`、用于更新的 `BackSwitch_<版本>_<架构>.app.tar.gz` 与 `BackSwitch_<版本>_<架构>.dmg`（arm64 使用 `aarch64`，Intel 使用 `x64`）。
+  - macOS：生成 `BackSwitch.app`、用于更新的 `BackSwitch_<版本>_<架构>.app.tar.gz` 与 `BackSwitch_<版本>_<架构>.dmg`（arm64 使用 `aarch64`，Intel 使用 `x64`）；当前 macOS 目标未列入构建目标清单，重新加入后可继续使用本地打包流程。
 - 使用仓库内 `tools/signer`（`minisign` crate）为更新包生成 `.sig`，并验证签名与公钥一致。
 - 生成 `latest.json`、中文更新日志、许可证压缩包与 `SHA256SUMS.txt`，整理到 `artifacts/<版本>/<平台>/`。同一版本可分别保存多个平台；已有平台目录和旧格式的版本产物不会被覆盖。
 
@@ -154,19 +154,24 @@ git push github v0.2.1
 
 应用内更新固定读取 GitHub Release 的 `latest.json`，公钥保存在 `src/updater.rs` 与 `tools/xtask/src/updater_artifacts.rs`。标签发布需要预先配置签名 Secrets，本地打包也需要相同私钥；普通 CI 不需要。密钥管理、平台范围和验证步骤见 [应用更新](UPDATING.md)。
 
-CI 和 Release 共用 [构建目标清单](../.github/build-targets.json)，在各平台原生运行，避免误用变化中的 `macos-latest` 架构。
+CI 和 Release 共用 [构建目标清单](../.github/build-targets.json)，在各平台原生运行。当前因 GitHub Actions 托管 macOS 运行器持续排队超时，清单临时仅保留 Windows 与 Linux，自动发布也只覆盖这两个目标；应用源码与 macOS 打包实现保留，恢复运行器后再重新加入清单。
 
 | 平台标识 | GitHub runner | Rust 目标 | 格式 |
 | --- | --- | --- | --- |
 | windows-x64 | windows-2022 | x86_64-pc-windows-msvc | NSIS EXE |
 | linux-x64 | ubuntu-22.04 | x86_64-unknown-linux-gnu | AppImage、DEB、RPM |
-| macos-arm64 | macos-26 | aarch64-apple-darwin | DMG + app.tar.gz |
-| macos-x64 | macos-26-intel | x86_64-apple-darwin | DMG + app.tar.gz |
 
-每个目标检查 runner 架构与 Caddy sidecar 是否匹配，运行 `cargo test --workspace --locked`、`cargo build --locked`、`cargo fmt --all --check`、真实 Caddy 回归测试与许可证一致性检查。Linux 测试通过 Xvfb 运行。分支保护可要求汇总检查 `Checks passed` 成功。
+每个目标检查 runner 架构与 Caddy sidecar 是否匹配，运行 `cargo test --workspace --locked`、`cargo build --locked`、`cargo fmt --all --check`、真实 Caddy 回归测试与许可证一致性检查。Linux 测试通过 Xvfb 运行。分支保护要求汇总检查 `Checks passed` 成功。
 
-PR 检查省略 `macos-x64`（Intel 运行器排队较慢），推送 `develop` / `master` 与标签发布运行全部四个目标；查看 PR 时可在合并后的推送检查中确认 Intel 结果。仅文档变更的 PR 跳过平台检查，只运行计划与公开内容扫描。`macos-x64` 在 PR 阶段缺失属于预期，发布工具按 PR 校验对应目标。
+检查路径按 PR 类型区分：
 
-推送 `v<版本>` 标签后，Release 先复用完整 CI，再构建四个目标。各平台上传独立目录，汇总工具检查目标与格式是否齐全、逐项校验哈希、核对公共许可文件与更新说明是否一致。公开附件名会将空格转换为点号，并拒绝 GitHub 会再次改写的字符和转换后的同名安装包，再生成覆盖所有附件的 `SHA256SUMS.txt`，保证清单中的名称与实际下载名一致。单个平台失败时不会发布残缺的 Release；已存在的 Release 附件不覆盖。普通提交只运行检查，不生成安装包。
+- 普通代码或依赖 PR：在构建目标清单的全部目标上运行完整检查。
+- 仅文档变更 PR：跳过平台检查，只运行版本/矩阵元数据与公开内容扫描。
+- 版本准备 PR（`codex/prepare-*` → `develop`，且只修改 `Cargo.toml`、`Cargo.lock`、`CHANGELOG.md` 与 `docs/releases/` 发布说明）：走轻量检查路径，只运行元数据与公开内容扫描。
+- 发布 PR（`develop` → `master`）：不重跑平台检查，复用同一提交在 `develop` 推送时的完整 CI；合并工具会核对推送 CI 成功后才允许合并。
 
-macOS 安装包的系统版本下限为 13.0（与 CPUI 桌面运行时一致）；当前 macOS 打包使用 ad hoc 签名，不依赖 Apple 开发者凭据，也没有进行 Apple 公证。正式分发的 Developer ID 签名与公证需另行配置；构建成功不能替代各平台安装验证。
+推送 `develop` / `master` 时运行构建目标清单的全部平台检查；标签不触发普通 Checks 工作流。`setup-build` 缓存步骤在 CI 与 Release 工作流中分别设置超时和 `continue-on-error`，缓存恢复失败或超时不会阻断构建和打包。
+
+推送 `v<版本>` 标签后，Release 只执行版本、标签来源与公开内容等轻量校验，不再重复完整平台 CI，然后按构建目标清单构建 Windows 与 Linux 安装包。各平台上传独立目录，汇总工具检查目标与格式是否齐全、逐项校验哈希、核对公共许可文件与更新说明是否一致。公开附件名会将空格转换为点号，并拒绝 GitHub 会再次改写的字符和转换后的同名安装包，再生成覆盖所有附件的 `SHA256SUMS.txt`，保证清单中的名称与实际下载名一致。单个平台失败时不会发布残缺的 Release；已存在的 Release 附件不覆盖。普通提交只运行检查，不生成安装包。
+
+macOS 安装包的系统版本下限为 13.0（与 CPUI 桌面运行时一致）；当前 macOS 打包使用 ad hoc 签名，不依赖 Apple 开发者凭据，也没有进行 Apple 公证。正式分发的 Developer ID 签名与公证需另行配置；构建成功不能替代各平台安装验证。macOS 目标暂时未纳入自动 CI 与 Release，恢复后需重新核对运行器与发布矩阵。

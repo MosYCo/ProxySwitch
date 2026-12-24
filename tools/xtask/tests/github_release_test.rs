@@ -24,7 +24,6 @@ fn ready() -> Value {
         "plan",
         "Check (windows-x64)",
         "Check (linux-x64)",
-        "Check (macos-arm64)",
         "Checks passed",
     ]
     .iter()
@@ -41,9 +40,11 @@ fn ready() -> Value {
             "mergeable_state": "clean"
         },
         "run": {
-            "event": "pull_request",
+            "event": "push",
+            "head_branch": "develop",
+            "repository": { "full_name": repository() },
             "head_sha": head(),
-            "pull_requests": [{ "number": 12 }],
+            "pull_requests": [],
             "status": "completed",
             "conclusion": "success"
         },
@@ -59,8 +60,29 @@ fn check(snapshot: &Value) -> anyhow::Result<()> {
     assert_merge_ready(snapshot, &head(), &base(), repository())
 }
 
+fn check_snapshot(snapshot: &Value) -> anyhow::Result<()> {
+    assert_checks(
+        snapshot.get("run"),
+        snapshot["jobs"].as_array().unwrap(),
+        snapshot.get("pr"),
+        snapshot
+            .get("files")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice),
+    )
+}
+
 fn docs() -> Value {
     let mut data = ready();
+    data["pr"]["head"]["ref"] = json!("codex/docs");
+    data["pr"]["base"]["ref"] = json!("develop");
+    data["run"] = json!({
+        "event": "pull_request",
+        "head_sha": head(),
+        "pull_requests": [{ "number": 12 }],
+        "status": "completed",
+        "conclusion": "success"
+    });
     data["files"] = json!([
         { "filename": "docs/USAGE.md" },
         { "filename": "README.md" },
@@ -68,6 +90,34 @@ fn docs() -> Value {
     ]);
     data["pr"]["changed_files"] = json!(3);
     data["jobs"] = json!([job("plan", "success"), job("Checks passed", "success")]);
+    data
+}
+
+fn version_prep() -> Value {
+    let mut data = ready();
+    data["pr"]["number"] = json!(13);
+    data["pr"]["head"]["ref"] = json!("codex/prepare-0.4.2");
+    data["pr"]["base"]["ref"] = json!("develop");
+    data["pr"]["changed_files"] = json!(5);
+    data["run"] = json!({
+        "event": "pull_request",
+        "head_sha": head(),
+        "pull_requests": [{ "number": 13 }],
+        "status": "completed",
+        "conclusion": "success"
+    });
+    data["files"] = json!([
+        { "filename": "Cargo.toml" },
+        { "filename": "Cargo.lock" },
+        { "filename": "CHANGELOG.md" },
+        { "filename": "docs/releases/0.4.2.md" },
+        { "filename": "docs/releases/RELEASE_NOTES.md" }
+    ]);
+    data["jobs"] = json!([
+        job("plan", "success"),
+        job("Check (${{ matrix.id }})", "skipped"),
+        job("Checks passed", "success")
+    ]);
     data
 }
 
@@ -114,7 +164,7 @@ fn release_tooling_uses_github_remotes_without_embedded_credentials() {
 #[test]
 fn verified_documentation_pr_may_omit_skipped_matrix_jobs_or_report_placeholder() {
     let docs = docs();
-    assert_ok(check(&docs), "docs only");
+    assert_ok(check_snapshot(&docs), "docs only");
     let mut placeholder = docs.clone();
     placeholder["jobs"] = json!([
         job("plan", "success"),
@@ -122,7 +172,7 @@ fn verified_documentation_pr_may_omit_skipped_matrix_jobs_or_report_placeholder(
         job("Check (windows-x64)", "skipped"),
         job("Checks passed", "success")
     ]);
-    assert_ok(check(&placeholder), "placeholder");
+    assert_ok(check_snapshot(&placeholder), "placeholder");
 }
 
 #[test]
@@ -155,13 +205,13 @@ fn skipped_jobs_are_not_evidence_that_a_pr_changes_only_documentation() {
         let mut data = docs();
         mutate(&mut data);
         let label = format!("mutation {index}");
-        assert_err(check(&data), &label);
+        assert_err(check_snapshot(&data), &label);
         data["jobs"] = json!([
             job("plan", "success"),
             job("Check (windows-x64)", "skipped"),
             job("Checks passed", "success")
         ]);
-        assert_err(check(&data), &label);
+        assert_err(check_snapshot(&data), &label);
     }
 }
 
@@ -169,36 +219,42 @@ fn skipped_jobs_are_not_evidence_that_a_pr_changes_only_documentation() {
 fn renamed_files_require_complete_original_path_and_matching_run_source() {
     let mut renamed = docs();
     renamed["files"][0] = json!({ "filename": "docs/USAGE.md", "previous_filename": "src/app.rs" });
-    assert_err(check(&renamed), "declared source path");
+    assert_err(check_snapshot(&renamed), "declared source path");
 
     let mut renamed = docs();
     renamed["files"][0] = json!({ "status": "renamed", "filename": "docs/USAGE.md" });
-    assert_err(check(&renamed), "missing previous filename");
+    assert_err(check_snapshot(&renamed), "missing previous filename");
     renamed["files"][0]["previous_filename"] = json!("");
-    assert_err(check(&renamed), "empty previous filename");
+    assert_err(check_snapshot(&renamed), "empty previous filename");
     renamed["files"][0]["previous_filename"] = json!("src/app.rs");
-    assert_err(check(&renamed), "source path is not docs");
+    assert_err(check_snapshot(&renamed), "source path is not docs");
     renamed["files"][0]["previous_filename"] = json!("docs/old-USAGE.md");
-    assert_ok(check(&renamed), "documentation rename");
+    assert_ok(check_snapshot(&renamed), "documentation rename");
     renamed["files"][0]
         .as_object_mut()
         .unwrap()
         .remove("status");
-    assert_ok(check(&renamed), "declared docs source remains docs");
+    assert_ok(
+        check_snapshot(&renamed),
+        "declared docs source remains docs",
+    );
 
     let mut fallback = docs();
     fallback["run"]["pull_requests"] = json!([]);
-    fallback["run"]["head_branch"] = json!("develop");
+    fallback["run"]["head_branch"] = json!("codex/docs");
     fallback["run"]["repository"] = json!({ "full_name": repository() });
-    assert_ok(check(&fallback), "fallback branch");
+    assert_ok(check_snapshot(&fallback), "fallback branch");
     fallback["run"]["head_repository"] = json!({ "full_name": "stranger/ProxySwitch" });
-    assert_err(check(&fallback), "contradictory head repository");
+    assert_err(check_snapshot(&fallback), "contradictory head repository");
     fallback["run"]["head_repository"] = json!({ "full_name": repository() });
-    assert_ok(check(&fallback), "matching fallback");
+    assert_ok(check_snapshot(&fallback), "matching fallback");
 
     let mut associated = docs();
     associated["run"]["head_repository"] = json!({ "full_name": "stranger/ProxySwitch" });
-    assert_err(check(&associated), "associated run from another repository");
+    assert_err(
+        check_snapshot(&associated),
+        "associated run from another repository",
+    );
 }
 
 #[test]
@@ -218,14 +274,14 @@ fn documentation_skips_require_completed_jobs_successful_plan_and_gate() {
             for (key, value) in patch.as_object().unwrap() {
                 target[key] = value.clone();
             }
-            assert_err(check(&data), &format!("{name}: {patch}"));
+            assert_err(check_snapshot(&data), &format!("{name}: {patch}"));
         }
         let mut missing = docs();
         missing["jobs"]
             .as_array_mut()
             .unwrap()
             .retain(|candidate| candidate["name"] != json!(name));
-        assert_err(check(&missing), name);
+        assert_err(check_snapshot(&missing), name);
     }
     for extra in [
         job("Check (windows-x64)", "success"),
@@ -238,8 +294,72 @@ fn documentation_skips_require_completed_jobs_successful_plan_and_gate() {
             extra,
             job("Checks passed", "success")
         ]);
-        assert_err(check(&data), "unexpected docs job");
+        assert_err(check_snapshot(&data), "unexpected docs job");
     }
+}
+
+#[test]
+fn version_preparation_pr_is_lightweight_only_for_version_files() {
+    let data = version_prep();
+    assert_ok(check_snapshot(&data), "version preparation");
+
+    let mut placeholder = data.clone();
+    placeholder["jobs"] = json!([
+        job("plan", "success"),
+        job("Check (windows-x64)", "skipped"),
+        job("Check (linux-x64)", "skipped"),
+        job("Checks passed", "success")
+    ]);
+    assert_ok(check_snapshot(&placeholder), "explicit skipped jobs");
+
+    let mutations: Vec<fn(&mut Value)> = vec![
+        |data| data["files"][0]["filename"] = json!("src/main.rs"),
+        |data| data["files"][3]["filename"] = json!("docs/releases/notes.md"),
+        |data| data["files"][3]["previous_filename"] = json!("src/main.rs"),
+        |data| {
+            data["files"].as_array_mut().unwrap().pop();
+        },
+        |data| {
+            data["files"] = json!([]);
+            data["pr"]["changed_files"] = json!(0);
+        },
+        |data| data["pr"]["head"]["ref"] = json!("codex/feature"),
+        |data| data["pr"]["base"]["ref"] = json!("master"),
+        |data| data["run"]["event"] = json!("push"),
+        |data| data["run"]["head_sha"] = json!("c".repeat(40)),
+        |data| data["jobs"][1] = job("Check (windows-x64)", "success"),
+        |data| data["jobs"][1] = job("Check (windows-x64)", "failure"),
+    ];
+    for (index, mutate) in mutations.iter().enumerate() {
+        let mut candidate = data.clone();
+        mutate(&mut candidate);
+        assert_err(
+            check_snapshot(&candidate),
+            &format!("version prep mutation {index}"),
+        );
+    }
+}
+
+#[test]
+fn release_pr_reuses_develop_push_ci_and_accepts_lightweight_pr_check() {
+    let ready = ready();
+    assert_ok(check(&ready), "reused develop push CI");
+    assert_ok(check_snapshot(&ready), "full push CI");
+
+    let mut lightweight = ready.clone();
+    lightweight["run"] = json!({
+        "event": "pull_request",
+        "head_sha": head(),
+        "pull_requests": [{ "number": 12 }],
+        "status": "completed",
+        "conclusion": "success"
+    });
+    lightweight["jobs"] = json!([
+        job("plan", "success"),
+        job("Check (windows-x64)", "skipped"),
+        job("Checks passed", "success")
+    ]);
+    assert_ok(check_snapshot(&lightweight), "lightweight release PR check");
 }
 
 #[test]
@@ -263,8 +383,6 @@ fn push_or_tag_cannot_use_documentation_shortcut() {
         "plan",
         "Check (windows-x64)",
         "Check (linux-x64)",
-        "Check (macos-arm64)",
-        "Check (macos-x64)",
         "Checks passed",
     ]
     .iter()
@@ -274,7 +392,7 @@ fn push_or_tag_cannot_use_documentation_shortcut() {
 }
 
 #[test]
-fn normal_prs_require_three_targets_and_pushes_and_tags_require_intel_macos() {
+fn normal_prs_and_pushes_require_all_configured_targets() {
     for (event, branch) in [
         ("pull_request", "develop"),
         ("push", "master"),
@@ -286,16 +404,12 @@ fn normal_prs_require_three_targets_and_pushes_and_tags_require_intel_macos() {
             "status": "completed",
             "conclusion": "success"
         });
-        let mut required = vec![
+        let required = [
             "plan",
             "Check (windows-x64)",
             "Check (linux-x64)",
-            "Check (macos-arm64)",
             "Checks passed",
         ];
-        if event != "pull_request" {
-            required.push("Check (macos-x64)");
-        }
         let jobs: Vec<Value> = required.iter().map(|name| job(name, "success")).collect();
         assert_ok(assert_checks(Some(&run), &jobs, None, None), branch);
         let mut in_progress = run.clone();
@@ -337,6 +451,9 @@ fn protected_release_merge_refuses_stale_reviews_changed_branches_incomplete_ci_
         |data| data["pr"]["draft"] = json!(true),
         |data| data["pr"]["state"] = json!("closed"),
         |data| data["pr"]["mergeable_state"] = json!("behind"),
+        |data| data["run"]["event"] = json!("pull_request"),
+        |data| data["run"]["head_branch"] = json!("master"),
+        |data| data["run"]["repository"]["full_name"] = json!("stranger/ProxySwitch"),
         |data| data["run"]["conclusion"] = json!("failure"),
         |data| {
             data["jobs"].as_array_mut().unwrap().pop();

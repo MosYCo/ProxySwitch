@@ -58,12 +58,13 @@ $env:BACKSWITCH_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content -Raw '<安全目录>\
 cargo xtask release package
 ```
 
-发布前仍需同步 `Cargo.toml`、`Cargo.lock` 的版本号和中文更新日志。推送版本标签后，Release workflow 构建四个原生目标，收集：
+发布前仍需同步 `Cargo.toml`、`Cargo.lock` 的版本号和中文更新日志。推送版本标签后，Release workflow 先执行版本、标签来源与公开内容的轻量校验，不再重复完整平台 CI，再按构建目标清单（当前为 Windows x64 与 Linux x64）构建原生目标，收集：
 
 - Windows NSIS EXE 及 `.sig`。
 - Linux AppImage 及 `.sig`，以及 DEB、RPM（手动安装）。
-- 两种 macOS 架构的 `.app.tar.gz` 及 `.sig`，以及 DMG 安装包。
 - 合并所有平台后的 `latest.json`，以及包含上述附件的 `SHA256SUMS.txt`。
+
+macOS 13 及以上的源码与打包实现保留；因 GitHub Actions 托管 macOS 运行器持续排队，macOS 目标暂时从构建矩阵、自动 CI 与 Release 移除，当前自动生成的 `latest.json` 只包含 Windows 与 Linux 更新项。
 
 本地每个平台目录也生成只包含当前平台的 `latest.json`；完整 Release 使用合并后的清单。本地只选择 DEB / RPM 时不生成 AppImage 更新条目。发布汇总会验证各文件哈希、更新包的 minisign 文件签名与可信注释、公钥匹配、平台齐全、更新说明一致及下载 URL 对应实际附件名；缺少密钥、签名或任意平台会阻止发布。先上传为草稿，全部附件上传完成并校验名称、大小及 GitHub 返回的摘要后才公开 Release，检查失败则保留草稿。已有版本产物不覆盖。
 
