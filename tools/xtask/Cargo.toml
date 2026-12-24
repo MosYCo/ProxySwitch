@@ -21,7 +21,7 @@ base64 = "0.22"
 blake2 = "0.10"
 chrono = { version = "0.4", features = ["clock"] }
 crc32fast = "1"
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 flate2 = "1"
 hex = "0.4"
 regex = "1"
