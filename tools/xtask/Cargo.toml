@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 blake2 = "0.10"
 chrono = { version = "0.4", features = ["clock"] }
 crc32fast = "1"
