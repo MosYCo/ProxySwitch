@@ -252,7 +252,7 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 
 应用自动检查正式版本，支持查看更新说明、下载进度、失败重试与安装确认。下载通过签名校验后才可安装；安装前备份配置并停止托管代理，安装失败时尝试恢复代理。开发模式不检查或安装更新，详见 [应用更新](UPDATING.md)。
 
-发布构建使用 `cargo xtask release package`，按平台生成安装包、签名更新包、中文更新说明、许可证与 SHA-256 清单；所有目标成功后才公开 Release。流程见 [开发文档](DEVELOPMENT.md#发布)。
+发布构建使用 `cargo xtask release package`，按平台生成安装包、签名更新包、中文更新说明、许可证与 SHA-256 清单；所有目标成功后才公开 Release。当前自动 CI 与 Release 临时覆盖 Windows x64 与 Linux x64，macOS 目标因 GitHub Actions 托管运行器持续排队暂时从构建矩阵移除，源码与打包实现保留。流程见 [开发文档](DEVELOPMENT.md#发布)。
 
 ### 7.3 配置文件位置
 
@@ -268,7 +268,7 @@ Caddy JSON 经过查询参数脱敏后保留在详情和按日磁盘日志中；
 
 ## 8. 支持范围与限制
 
-- Windows 已完成本地运行验证；四个原生目标有 CI 检查和安装包构建，macOS / Linux 仍需实际安装验证。
+- Windows 已完成本地运行验证；当前 Windows x64 与 Linux x64 有 CI 检查和自动安装包构建，Linux 仍需实际安装验证；macOS 目标因托管运行器问题暂时从自动 CI 与 Release 移除。
 - macOS 当前使用 ad hoc 签名，未配置 Developer ID 签名和 Apple 公证；登录自启仅支持 Windows。
 - 应用要求 Windows 10 及以上、macOS 13 及以上或 Linux glibc 2.28 及以上；Linux 需要 Wayland 或 X11 桌面会话与常见桌面运行库。
 - 切换环境后新请求使用所选后端，已有 WebSocket、SSE 等长连接需要重连。

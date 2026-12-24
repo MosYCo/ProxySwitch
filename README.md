@@ -64,12 +64,10 @@
 | --- | --- | --- |
 | Windows 10 及以上 | x64 | NSIS 安装程序（EXE） |
 | Linux（glibc 2.28 及以上） | x64 | AppImage、DEB、RPM |
-| macOS 13 及以上 | Apple Silicon（ARM64） | DMG |
-| macOS 13 及以上 | Intel（x64） | DMG |
 
 - Windows 已完成本地运行验证；登录自启目前仅支持 Windows。
-- macOS 构建使用 ad hoc 签名，尚未配置 Apple Developer ID 签名与公证。
-- macOS / Linux 已通过 GitHub Actions 原生检查并生成安装包，仍需实际安装验证。
+- Linux 已通过 GitHub Actions 原生检查并生成安装包，仍需实际安装验证。
+- macOS 13 及以上的源码与 CPUI 运行时支持保留，但受 GitHub Actions 托管 macOS 运行器持续排队影响，macOS 目标暂时从构建矩阵、自动 CI 与 Release 中移除；重新加入构建目标清单后可恢复打包。macOS 打包使用 ad hoc 签名，未配置 Apple Developer ID 签名与公证。
 - 从旧版本升级前请先在旧版导出配置，升级后在新版导入，并按需重新开启自启；详见 [应用更新](docs/UPDATING.md)。
 
 ## 数据与备份
@@ -111,7 +109,7 @@ cargo xtask check-public --history
 
 需要安装包时明确执行 `cargo xtask release package`。默认选择当前主机对应的目标和格式，可用 `--target` 与 `--bundles` 指定；打包环境需要 NSIS（Windows）、`dpkg-deb` 与 `rpmbuild`（Linux）、`codesign` 与 `hdiutil`（macOS），AppImage 工具会在需要时下载并校验固定版本。更新签名需要仓库 Secrets 中的签名私钥，配置与验证见 [应用更新](docs/UPDATING.md)。
 
-GitHub Actions 在 PR 上运行三个目标的原生检查（Intel macOS 在合并后的推送与标签发布中检查），推送与应用版本一致的 `v<版本>` 标签时运行完整四目标检查并构建三端安装包，完整成功后统一发布安装包、更新日志、许可证与 `latest.json`。
+GitHub Actions 在普通 PR 与分支推送时运行 Windows x64、Linux x64 两个目标的原生检查；文档变更、版本准备 PR 与发布 PR 走轻量检查，其中发布 PR 复用同一提交在 `develop` 推送时的完整 CI。推送与应用版本一致的 `v<版本>` 标签时，Release 先校验版本、标签来源与公开内容，再构建 Windows/Linux 安装包，全部完成后统一发布安装包、更新日志、许可证与 `latest.json`。
 
 ## 文档
 

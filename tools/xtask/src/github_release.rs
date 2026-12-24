@@ -30,41 +30,31 @@ fn documentation_path(path: &str) -> bool {
     path.starts_with("docs/") || path.ends_with(".md") || path == "LICENSE"
 }
 
-fn documentation_file(file: &Value) -> bool {
-    let Some(filename) = file.get("filename").and_then(Value::as_str) else {
-        return false;
-    };
-    if !documentation_path(filename) {
-        return false;
-    }
-    if let Some(previous) = file.get("previous_filename") {
-        if !previous.is_null() {
-            let Some(previous) = previous.as_str() else {
-                return false;
-            };
-            if previous.is_empty() || !documentation_path(previous) {
-                return false;
-            }
-        }
-    }
-    if file.get("status").and_then(Value::as_str) == Some("renamed")
-        && file
-            .get("previous_filename")
-            .and_then(Value::as_str)
-            .is_none()
-    {
-        return false;
-    }
-    true
+fn version_segment(value: &str) -> bool {
+    !value.is_empty() && value.chars().all(|character| character.is_ascii_digit())
 }
 
-fn documentation_only(run: &Value, pr: Option<&Value>, files: Option<&[Value]>) -> bool {
+fn version_prepare_path(path: &str) -> bool {
+    if matches!(
+        path,
+        "Cargo.toml" | "Cargo.lock" | "CHANGELOG.md" | "docs/releases/RELEASE_NOTES.md"
+    ) {
+        return true;
+    }
+    let Some(name) = path.strip_prefix("docs/releases/") else {
+        return false;
+    };
+    let Some(version) = name.strip_suffix(".md") else {
+        return false;
+    };
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|part| version_segment(part))
+}
+
+fn pull_request_run(run: &Value, pr: &Value) -> bool {
     if get_str(run, &["event"]) != Some("pull_request") {
         return false;
     }
-    let Some(pr) = pr else {
-        return false;
-    };
     if get_str(run, &["head_sha"]) != get_str(pr, &["head", "sha"]) {
         return false;
     }
@@ -77,7 +67,7 @@ fn documentation_only(run: &Value, pr: Option<&Value>, files: Option<&[Value]>) 
         .get("pull_requests")
         .and_then(Value::as_array)
         .filter(|items| !items.is_empty());
-    let linked = match associated {
+    match associated {
         Some(items) => {
             let number = pr.get("number").and_then(Value::as_u64);
             number.is_some()
@@ -90,10 +80,14 @@ fn documentation_only(run: &Value, pr: Option<&Value>, files: Option<&[Value]>) 
                 && get_str(run, &["repository", "full_name"])
                     == get_str(pr, &["head", "repo", "full_name"])
         }
-    };
-    if !linked {
-        return false;
     }
+}
+
+fn changed_files_match(
+    pr: &Value,
+    files: Option<&[Value]>,
+    allowed: impl Fn(&str) -> bool,
+) -> bool {
     let Some(files) = files else {
         return false;
     };
@@ -111,11 +105,64 @@ fn documentation_only(run: &Value, pr: Option<&Value>, files: Option<&[Value]>) 
         let Some(name) = file.get("filename").and_then(Value::as_str) else {
             return false;
         };
-        if !seen.insert(name) || !documentation_file(file) {
+        if !seen.insert(name) || !allowed(name) {
+            return false;
+        }
+        if let Some(previous) = file.get("previous_filename") {
+            if !previous.is_null() {
+                let Some(previous) = previous.as_str() else {
+                    return false;
+                };
+                if previous.is_empty() || !allowed(previous) {
+                    return false;
+                }
+            }
+        }
+        if file.get("status").and_then(Value::as_str) == Some("renamed")
+            && file
+                .get("previous_filename")
+                .and_then(Value::as_str)
+                .is_none()
+        {
             return false;
         }
     }
     true
+}
+
+fn documentation_only(run: &Value, pr: Option<&Value>, files: Option<&[Value]>) -> bool {
+    let Some(pr) = pr else {
+        return false;
+    };
+    pull_request_run(run, pr) && changed_files_match(pr, files, documentation_path)
+}
+
+fn version_prepare_pr(run: &Value, pr: Option<&Value>, files: Option<&[Value]>) -> bool {
+    let Some(pr) = pr else {
+        return false;
+    };
+    if !pull_request_run(run, pr) || get_str(pr, &["base", "ref"]) != Some("develop") {
+        return false;
+    }
+    let Some(branch) = get_str(pr, &["head", "ref"]) else {
+        return false;
+    };
+    if !branch
+        .strip_prefix("codex/prepare-")
+        .is_some_and(|suffix| !suffix.is_empty())
+    {
+        return false;
+    }
+    changed_files_match(pr, files, version_prepare_path)
+}
+
+fn release_pr(run: &Value, pr: Option<&Value>) -> bool {
+    let Some(pr) = pr else {
+        return false;
+    };
+    pull_request_run(run, pr)
+        && get_str(pr, &["head", "ref"]) == Some("develop")
+        && get_str(pr, &["base", "ref"]) == Some("master")
 }
 
 pub fn merge_method(pr: &Value) -> Result<&'static str> {
@@ -145,18 +192,17 @@ pub fn assert_checks(
     {
         return Err(failure());
     }
-    let docs_only = documentation_only(run, pr, files);
+    let lightweight = documentation_only(run, pr, files)
+        || version_prepare_pr(run, pr, files)
+        || release_pr(run, pr);
     let mut required: Vec<(String, &'static str)> = vec![
         ("plan".to_string(), "success"),
         ("Checks passed".to_string(), "success"),
     ];
-    if !docs_only {
+    if !lightweight {
         let targets = build_targets(&util::project_root())?;
-        let event = get_str(run, &["event"]).unwrap_or("");
         for target in targets {
-            if event != "pull_request" || target.id != "macos-x64" {
-                required.push((format!("Check ({})", target.id), "success"));
-            }
+            required.push((format!("Check ({})", target.id), "success"));
         }
     }
     for job in jobs {
@@ -171,7 +217,8 @@ pub fn assert_checks(
             {
                 return Err(failure());
             }
-        } else if docs_only && (name.starts_with("Check (") || name == "Check (${{ matrix.id }})") {
+        } else if lightweight && (name.starts_with("Check (") || name == "Check (${{ matrix.id }})")
+        {
             if job.get("status").and_then(Value::as_str) != Some("completed")
                 || job.get("conclusion").and_then(Value::as_str) != Some("skipped")
             {
@@ -232,7 +279,18 @@ pub fn assert_merge_ready(
         bail!("PR 尚不满足分支保护：{mergeable_state}");
     }
     let run = snapshot.get("run").filter(|value| !value.is_null());
-    if run.and_then(|value| get_str(value, &["event"])) != Some("pull_request")
+    let release_pr = get_str(pr, &["head", "ref"]) == Some("develop")
+        && get_str(pr, &["base", "ref"]) == Some("master");
+    if release_pr {
+        if run.and_then(|value| get_str(value, &["event"])) != Some("push")
+            || run.and_then(|value| get_str(value, &["head_sha"])) != Some(head)
+            || run.and_then(|value| get_str(value, &["head_branch"])) != Some("develop")
+            || run.and_then(|value| get_str(value, &["repository", "full_name"]))
+                != Some(repository)
+        {
+            bail!("发布 PR 必须复用 develop 推送 CI");
+        }
+    } else if run.and_then(|value| get_str(value, &["event"])) != Some("pull_request")
         || run.and_then(|value| get_str(value, &["head_sha"])) != Some(head)
     {
         bail!("CI 与已审查的 PR 提交不一致");
@@ -570,8 +628,14 @@ fn inspect(api: &Api, number: u64) -> Result<Value> {
     let root = format!("/repos/{}", api.repository);
     let pr = api.get(&format!("{root}/pulls/{number}"), false)?;
     let head_sha = get_str(&pr, &["head", "sha"]).unwrap_or("").to_string();
+    let head_ref = get_str(&pr, &["head", "ref"]).unwrap_or("").to_string();
     let base_ref = get_str(&pr, &["base", "ref"]).unwrap_or("").to_string();
-    let runs = api.runs_at("ci.yml", &head_sha, "pull_request")?;
+    let release_pr = head_ref == "develop" && base_ref == "master";
+    let runs = api.runs_at(
+        "ci.yml",
+        &head_sha,
+        if release_pr { "push" } else { "pull_request" },
+    )?;
     let statuses = api.get(
         &format!("{root}/commits/{head_sha}/status?per_page=100"),
         false,
@@ -603,7 +667,6 @@ fn inspect(api: &Api, number: u64) -> Result<Value> {
         bail!("无法完整读取审查记录或状态，需要人工核查");
     }
 
-    let head_ref = get_str(&pr, &["head", "ref"]).unwrap_or("").to_string();
     let matches_head = |item: &Value| {
         get_str(item, &["head_sha"]) == Some(head_sha.as_str())
             && get_str(item, &["head_branch"]) == Some(head_ref.as_str())
@@ -616,20 +679,23 @@ fn inspect(api: &Api, number: u64) -> Result<Value> {
             .cloned()
             .unwrap_or_default()
     };
-    let run = runs
-        .iter()
-        .find(|item| {
-            matches_head(item)
-                && pr_number.is_some()
-                && associated(item)
-                    .iter()
-                    .any(|pull| pull.get("number").and_then(Value::as_u64) == pr_number)
-        })
-        .or_else(|| {
-            runs.iter()
-                .find(|item| matches_head(item) && associated(item).is_empty())
-        })
-        .cloned();
+    let run = if release_pr {
+        runs.iter().find(|item| matches_head(item)).cloned()
+    } else {
+        runs.iter()
+            .find(|item| {
+                matches_head(item)
+                    && pr_number.is_some()
+                    && associated(item)
+                        .iter()
+                        .any(|pull| pull.get("number").and_then(Value::as_u64) == pr_number)
+            })
+            .or_else(|| {
+                runs.iter()
+                    .find(|item| matches_head(item) && associated(item).is_empty())
+            })
+            .cloned()
+    };
     let jobs = api.jobs_at(run.as_ref())?;
     let mut files: Vec<Value> = Vec::new();
     let has_successful_check = jobs.iter().any(|job| {
