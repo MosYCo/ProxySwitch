@@ -112,7 +112,7 @@ pub fn draw(app: &mut DesktopApp, ui: &mut Ui<'_>) {
             "启用项目并选择环境后开始监听".to_string()
         };
         let (window_width, _) = ui.window_size();
-        let sidebar_width = if app.prefs.sidebar_open { 260.0 } else { 62.0 };
+        let sidebar_width = super::sidebar::width(app.prefs.sidebar_open);
         let available = window_width - sidebar_width - 49.0;
         let stat_columns = if available >= 700.0 {
             4

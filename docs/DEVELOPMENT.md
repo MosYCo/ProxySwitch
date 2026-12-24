@@ -76,7 +76,7 @@ cargo xtask licenses
 
 ## 图标
 
-应用图标与托盘图标为 `assets/icons/` 中的静态资源：`app-icon.svg` 为源图，`icon.ico`、`icon.icns` 与各尺寸 PNG 为各平台打包和窗口图标；`tray-template.png` 为 macOS 托盘单色模板。界面内图标通过 `cpui::IconName` 引用 CPUI 图标集，项目与环境图标映射在 `src/domain.rs`。
+应用图标与托盘图标为 `assets/icons/` 中的静态资源：`app-icon.svg` 为源图，`icon.ico`、`icon.icns` 与各尺寸 PNG 为各平台打包和窗口图标；`tray-template.png` 为 macOS 托盘单色模板。Windows 构建由 `build.rs` 通过 `winresource` 将 `icon.ico` 与版本信息嵌入 `backswitch.exe`，使任务管理器、资源管理器和快捷方式显示 BackSwitch 图标。界面内图标通过 `cpui::IconName` 引用 CPUI 图标集，项目与环境图标映射在 `src/domain.rs`。
 
 ## 发布
 
