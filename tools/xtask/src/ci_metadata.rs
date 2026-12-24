@@ -101,16 +101,7 @@ pub fn ci_cli(root: &Path, args: &[String]) -> Result<()> {
                 .filter(|value| !value.is_empty());
             let release = prepare_release(root, release_tag.as_deref())?;
             let targets = build_targets(root)?;
-            let checks_event = std::env::var("CHECKS_EVENT").unwrap_or_default();
-            let selected: Vec<BuildTarget> = if checks_event == "pull_request" {
-                targets
-                    .into_iter()
-                    .filter(|item| item.id != "macos-x64")
-                    .collect()
-            } else {
-                targets
-            };
-            let matrix = serde_json::to_string(&serde_json::json!({ "include": selected }))?;
+            let matrix = serde_json::to_string(&serde_json::json!({ "include": targets }))?;
             if let Ok(output_path) = std::env::var("GITHUB_OUTPUT") {
                 if !output_path.is_empty() {
                     let mut file = OpenOptions::new()
@@ -122,7 +113,7 @@ pub fn ci_cli(root: &Path, args: &[String]) -> Result<()> {
                     writeln!(file, "matrix={matrix}")?;
                 }
             }
-            let ids: Vec<&str> = selected.iter().map(|item| item.id.as_str()).collect();
+            let ids: Vec<&str> = targets.iter().map(|item| item.id.as_str()).collect();
             println!(
                 "Verified v{}; build targets: {}",
                 release.version,
