@@ -20,6 +20,17 @@ impl NavTarget {
     }
 }
 
+const EXPANDED_WIDTH: f32 = 260.0;
+const COLLAPSED_WIDTH: f32 = 48.0;
+
+pub fn width(open: bool) -> f32 {
+    if open {
+        EXPANDED_WIDTH
+    } else {
+        COLLAPSED_WIDTH
+    }
+}
+
 pub fn draw(app: &mut DesktopApp, ui: &mut Ui<'_>) {
     if ui.shortcut_pressed(Shortcut::command('b')) {
         app.prefs.sidebar_open = !app.prefs.sidebar_open;
@@ -27,7 +38,7 @@ pub fn draw(app: &mut DesktopApp, ui: &mut Ui<'_>) {
     }
     let theme = ui.theme();
     let open = app.prefs.sidebar_open;
-    let width = if open { 260.0 } else { 62.0 };
+    let width = width(open);
     ui.container(Style::column().w(width).h_fill().bg(theme.surface))
         .children(|ui| {
             ui.column().w_fill().h_fill().children(|ui| {
@@ -274,6 +285,14 @@ fn open_add_project(app: &mut DesktopApp, ui: &mut Ui<'_>) {
     ui.open_dialog("project");
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FooterAction {
+    None,
+    Logs,
+    Update,
+    Settings,
+}
+
 fn draw_footer(app: &mut DesktopApp, ui: &mut Ui<'_>, open: bool) {
     ui.column()
         .w_fill()
@@ -286,31 +305,27 @@ fn draw_footer(app: &mut DesktopApp, ui: &mut Ui<'_>, open: bool) {
             let managed = caddy.as_ref().is_some_and(|status| status.managed);
             let can_manage = app.can_manage_caddy();
             let busy = app.caddy_action.is_some();
+            let mut target = FooterAction::None;
             if open {
-                let theme = ui.theme();
-                ui.container(
-                    Style::column()
+                ui.card().p(tokens::xl()).gap(tokens::sm()).children(|ui| {
+                    ui.row()
                         .w_fill()
-                        .p(tokens::md())
+                        .items_center()
                         .gap(tokens::sm())
-                        .bg(theme.muted)
-                        .rounded(theme.radius),
-                )
-                .children(|ui| {
-                    ui.row().items_center().gap(tokens::sm()).children(|ui| {
-                        ui.icon(IconName::Server).size(15.0);
-                        ui.text("Caddy 引擎").font_medium().text_sm();
-                        ui.spacer();
-                        if !known {
-                            ui.badge("正在获取");
-                        } else if active {
-                            ui.badge("运行中").tone(Tone::Success);
-                        } else {
-                            ui.badge("已停止");
-                        }
-                    });
+                        .children(|ui| {
+                            ui.icon(IconName::Server).size(16.0);
+                            ui.text("Caddy 引擎").font_medium();
+                            ui.spacer();
+                            if !known {
+                                ui.badge("正在获取");
+                            } else if active {
+                                ui.badge("运行中").tone(Tone::Success);
+                            } else {
+                                ui.badge("已停止");
+                            }
+                        });
                     if can_manage && known {
-                        ui.row().gap(tokens::sm()).children(|ui| {
+                        ui.row().w_fill().gap(tokens::sm()).children(|ui| {
                             let (action, label) = if managed {
                                 (CaddyAction::Stop, "停止")
                             } else {
@@ -320,6 +335,7 @@ fn draw_footer(app: &mut DesktopApp, ui: &mut Ui<'_>, open: bool) {
                                 .button(label)
                                 .small()
                                 .outline()
+                                .w_fill()
                                 .disabled(busy)
                                 .loading(app.caddy_action == Some(action))
                                 .clicked()
@@ -331,6 +347,7 @@ fn draw_footer(app: &mut DesktopApp, ui: &mut Ui<'_>, open: bool) {
                                     .button("重启")
                                     .small()
                                     .outline()
+                                    .w_fill()
                                     .disabled(busy)
                                     .loading(app.caddy_action == Some(CaddyAction::Restart))
                                     .clicked()
@@ -340,70 +357,50 @@ fn draw_footer(app: &mut DesktopApp, ui: &mut Ui<'_>, open: bool) {
                         });
                     }
                 });
-            } else if ui
-                .button("")
-                .icon(IconName::Server)
-                .icon_only()
-                .ghost()
-                .tooltip(if active {
-                    "Caddy 运行中"
-                } else {
-                    "Caddy 已停止"
-                })
-                .aria_label("查看 Caddy 运行日志")
-                .clicked()
-            {
-                app.view = View::Logs;
-            }
-            if open {
-                if ui
-                    .button("应用更新")
-                    .icon(IconName::Download)
-                    .ghost()
-                    .small()
-                    .clicked()
-                {
-                    app.update.dialog_open = true;
-                    ui.open_dialog("update");
-                }
-                if ui
-                    .button("设置")
-                    .icon(IconName::Settings)
-                    .ghost()
-                    .small()
-                    .clicked()
-                {
-                    app.open_settings();
-                    ui.open_dialog("settings");
-                }
-                ui.row().w_fill().justify_between().children(|ui| {
-                    ui.text("BackSwitch").text_sm().muted();
-                    ui.text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .text_sm()
-                        .muted();
+                ui.column().w_fill().gap(tokens::xs()).children(|ui| {
+                    ui.sidebar_item(&mut target, FooterAction::Update, "应用更新")
+                        .icon(IconName::Download);
+                    ui.sidebar_item(&mut target, FooterAction::Settings, "设置")
+                        .icon(IconName::Settings);
                 });
+                ui.row()
+                    .w_fill()
+                    .px(tokens::sm())
+                    .justify_between()
+                    .children(|ui| {
+                        ui.text("BackSwitch").text_sm().muted();
+                        ui.text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            .text_sm()
+                            .muted();
+                    });
             } else {
-                if ui
-                    .button("")
-                    .icon(IconName::Download)
-                    .icon_only()
-                    .ghost()
-                    .tooltip("应用更新")
-                    .aria_label("应用更新")
-                    .clicked()
-                {
+                ui.column().w_fill().gap(tokens::xs()).children(|ui| {
+                    ui.sidebar_item(&mut target, FooterAction::Logs, "")
+                        .icon(IconName::Server)
+                        .tooltip(if active {
+                            "Caddy 运行中"
+                        } else {
+                            "Caddy 已停止"
+                        })
+                        .aria_label("查看 Caddy 运行日志");
+                    ui.sidebar_item(&mut target, FooterAction::Update, "")
+                        .icon(IconName::Download)
+                        .tooltip("应用更新")
+                        .aria_label("应用更新");
+                    ui.sidebar_item(&mut target, FooterAction::Settings, "")
+                        .icon(IconName::Settings)
+                        .tooltip("设置")
+                        .aria_label("设置");
+                });
+            }
+            match target {
+                FooterAction::None => {}
+                FooterAction::Logs => app.view = View::Logs,
+                FooterAction::Update => {
                     app.update.dialog_open = true;
                     ui.open_dialog("update");
                 }
-                if ui
-                    .button("")
-                    .icon(IconName::Settings)
-                    .icon_only()
-                    .ghost()
-                    .tooltip("设置")
-                    .aria_label("设置")
-                    .clicked()
-                {
+                FooterAction::Settings => {
                     app.open_settings();
                     ui.open_dialog("settings");
                 }
