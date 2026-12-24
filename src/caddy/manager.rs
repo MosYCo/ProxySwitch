@@ -12,6 +12,9 @@ use crate::logger::Logger;
 use crate::model::{Config, LogLevel};
 use serde_json::Value;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 pub struct CaddyProcess {
     pid: u32,
     started_at: Instant,
@@ -74,6 +77,8 @@ impl Manager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {

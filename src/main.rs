@@ -1,3 +1,7 @@
+// Packaged Windows builds use the GUI subsystem so launching BackSwitch does not
+// create a console window that also terminates the app when closed.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use anyhow::Context;
 use backswitch::app::DesktopApp;
 use backswitch::events::EventHub;

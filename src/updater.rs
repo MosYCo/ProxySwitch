@@ -11,6 +11,9 @@ use tokio::sync::Mutex;
 
 use crate::AppState;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const RELEASE_PAGE: &str = "https://github.com/MosYCo/ProxySwitch/releases/latest";
 const UPDATE_MANIFEST: &str =
     "https://github.com/MosYCo/ProxySwitch/releases/latest/download/latest.json";
@@ -335,6 +338,7 @@ fn install_downloaded(url: &str, bytes: &[u8]) -> Result<(), String> {
     let _ = url;
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let name = url
             .rsplit('/')
             .next()
@@ -346,6 +350,7 @@ fn install_downloaded(url: &str, bytes: &[u8]) -> Result<(), String> {
         std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
         if name.ends_with(".msi") {
             Command::new("msiexec")
+                .creation_flags(CREATE_NO_WINDOW)
                 .arg("/i")
                 .arg(&path)
                 .args(["/passive", "/norestart"])
@@ -353,6 +358,7 @@ fn install_downloaded(url: &str, bytes: &[u8]) -> Result<(), String> {
                 .map_err(|error| error.to_string())?;
         } else {
             Command::new(&path)
+                .creation_flags(CREATE_NO_WINDOW)
                 .arg("/S")
                 .spawn()
                 .map_err(|error| error.to_string())?;
@@ -436,7 +442,13 @@ pub fn open_release_page() -> Result<(), String> {
 
 pub fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let spawned = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let spawned = {
+        use std::os::windows::process::CommandExt;
+        Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["/C", "start", "", url])
+            .spawn()
+    };
     #[cfg(target_os = "macos")]
     let spawned = Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
