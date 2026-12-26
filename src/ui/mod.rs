@@ -1,3 +1,8 @@
+pub mod dev_dialogs;
+pub mod dev_docker_dialogs;
+pub mod dev_scan_dialogs;
+pub mod dev_services;
+pub mod dev_workspace_dialogs;
 pub mod dialogs;
 pub mod forms;
 pub mod logs_view;
@@ -26,6 +31,7 @@ pub fn draw(app: &mut DesktopApp, ui: &mut Ui<'_>) {
                     .children(|ui| {
                         match app.view {
                             crate::app::View::Overview => overview::draw(app, ui),
+                            crate::app::View::DevServices => dev_services::draw(app, ui),
                             crate::app::View::Project => project::draw(app, ui),
                             crate::app::View::Logs => logs_view::draw(app, ui),
                         }
@@ -45,6 +51,10 @@ pub fn draw(app: &mut DesktopApp, ui: &mut Ui<'_>) {
     settings_view::draw(app, ui);
     dialogs::draw_protected_switch_dialog(app, ui);
     dialogs::draw_external_write_dialog(app, ui);
+    dev_dialogs::draw(app, ui);
+    dev_docker_dialogs::draw(app, ui);
+    dev_scan_dialogs::draw(app, ui);
+    dev_workspace_dialogs::draw(app, ui);
     emit_toasts(app, ui);
 }
 

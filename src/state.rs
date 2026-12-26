@@ -19,6 +19,14 @@ pub struct AppState {
     pub pending_write: tokio::sync::Mutex<Option<crate::configuration::PendingWrite>>,
     pub stale_write: tokio::sync::Mutex<Option<crate::configuration::StaleWrite>>,
     pub switch_history: Arc<RwLock<SwitchHistory>>,
+    pub dev_services: Mutex<crate::dev::DevStore>,
+    pub dev_runtime: crate::dev_runtime::DevRuntime,
+    pub dev_docker: crate::dev_docker::DockerRuntime,
+    pub dev_scan_backend: Arc<dyn crate::dev_scan::DevScanBackend>,
+    pub dev_scan_state: tokio::sync::Mutex<crate::dev_scan::DevScanStore>,
+    pub dev_nginx: tokio::sync::Mutex<crate::dev_nginx::NginxRuntimeState>,
+    pub dev_port_backend: Arc<dyn crate::dev_ports::DevPortBackend>,
+    pub dev_workspaces: tokio::sync::Mutex<crate::dev_workspace::WorkspaceRuntimeState>,
     pub tray_menu: std::sync::Mutex<crate::tray::TrayMenuState>,
     pub tray_refresh: tokio::sync::Mutex<()>,
     pub events: EventHub,
@@ -72,6 +80,13 @@ impl AppState {
             logger.warn("system", &warning);
         }
 
+        let dev_services = crate::dev::DevStore::open(paths.config_dir.join("dev-services.json"));
+        if let Some(error) = dev_services.load_error() {
+            logger.warn("system", &format!("开发服务配置未载入: {}", error));
+        }
+        let dev_runtime = crate::dev_runtime::DevRuntime::default_runtime(events.clone());
+        let dev_docker = crate::dev_docker::DockerRuntime::default_runtime();
+
         Ok(Arc::new(Self {
             store: Arc::new(RwLock::new(store)),
             caddy_manager: Arc::new(RwLock::new(caddy_manager)),
@@ -82,6 +97,16 @@ impl AppState {
             pending_write: tokio::sync::Mutex::new(None),
             stale_write: tokio::sync::Mutex::new(None),
             switch_history: Arc::new(RwLock::new(switch_history)),
+            dev_services: Mutex::new(dev_services),
+            dev_runtime,
+            dev_docker,
+            dev_scan_backend: Arc::new(crate::dev_scan::PlatformScanBackend),
+            dev_scan_state: tokio::sync::Mutex::new(crate::dev_scan::DevScanStore::default()),
+            dev_nginx: tokio::sync::Mutex::new(crate::dev_nginx::NginxRuntimeState::default()),
+            dev_port_backend: Arc::new(crate::dev_ports::PlatformPortBackend),
+            dev_workspaces: tokio::sync::Mutex::new(
+                crate::dev_workspace::WorkspaceRuntimeState::default(),
+            ),
             tray_menu: std::sync::Mutex::new(crate::tray::TrayMenuState::default()),
             tray_refresh: tokio::sync::Mutex::new(()),
             events,
@@ -159,10 +184,33 @@ impl AppState {
         });
     }
 
-    /// Flushes buffered logs and stops the managed engine. Used before quit,
-    /// update installation and tests.
-    pub async fn shutdown(&self) {
+    pub async fn cancel_workspace_runs(&self) {
+        let manager = self.dev_workspaces.lock().await;
+        for active in manager.active.values() {
+            active
+                .cancel
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Flushes buffered logs and stops every managed resource. A managed
+    /// development task that cannot be stopped blocks quit so the window does
+    /// not disappear while leaving an unconfirmed process tree behind.
+    pub async fn shutdown(&self) -> Result<(), String> {
         let _operation = self.config_operation.lock().await;
+        self.cancel_workspace_runs().await;
+        if let Err(error) = self.dev_runtime.stop_all().await {
+            let message = format!("停止托管的开发任务失败：{error}");
+            self.logger.warn("system", &message);
+            self.logger.flush();
+            return Err(message);
+        }
+        if let Err(error) = self.dev_docker.shutdown_owned() {
+            let message = format!("停止托管的 Docker / Nginx 资源失败：{error}");
+            self.logger.warn("system", &message);
+            self.logger.flush();
+            return Err(message);
+        }
         let mut manager = self.caddy_manager.write().await;
         if let Err(error) = manager.stop().await {
             self.logger
@@ -172,5 +220,6 @@ impl AppState {
             self.logger.info("system", "应用正在退出");
         }
         self.logger.flush();
+        Ok(())
     }
 }

@@ -1,3 +1,18 @@
+use crate::dev::{
+    DevComposeBinding, DevContainerBinding, DevExecutionPreview, DevNginxSite, DevProject,
+    DevScanRoot, DevWorkspace, DockerHost,
+};
+use crate::dev_docker::{
+    ComposeStartOutcome, ComposeStartPlan, DockerDiscovery, DockerRuntimeView, SiteStartOutcome,
+};
+use crate::dev_nginx::DevNginxTestResult;
+use crate::dev_ports::DevPortsView;
+use crate::dev_runtime::{DevTaskLogView, DevTaskSnapshot};
+use crate::dev_scan::{
+    DevEnvironmentView, DevImportItem, DevImportPreview, DevImportSelection, DevImportStatus,
+    DevScanBatch,
+};
+use crate::dev_workspace::{WorkspacePreflight, WorkspaceRunState};
 use crate::domain::{
     external_write_preview, project_state, protected_switch_preview, ExternalWritePreview,
     ProjectState, ProtectedSwitchPreview,
@@ -8,7 +23,10 @@ use crate::model::{
     AppSettings, CaddyStatus, Environment, LogEntry, LogSource, Project, ProxyStatus, SwitchRecord,
 };
 use crate::prefs::UiPrefs;
-use crate::ui::forms::{EnvironmentForm, ProjectForm};
+use crate::ui::forms::{
+    DevComposeFormState, DevContainerFormState, DevDockerForm, DevNginxFormState, DevProjectForm,
+    DevScanRootFormState, DevWorkspaceFormState, EnvironmentForm, ProjectForm,
+};
 use crate::ui::logs_view::{LogTab, LogsUiState};
 use crate::ui::settings_view::SettingsForm;
 use crate::updater::{DownloadProgress, UpdateMetadata, UpdaterStatus};
@@ -17,6 +35,7 @@ use chrono::Local;
 use cpui::{App, AppControl, Appearance, Waker, Window};
 use cpui_desktop::{Tray, TrayEvent};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +47,7 @@ pub type RetryAction = Box<dyn FnOnce(&mut DesktopApp, Option<String>)>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Overview,
+    DevServices,
     Project,
     Logs,
 }
@@ -44,6 +64,75 @@ pub enum CaddyAction {
     Start,
     Stop,
     Restart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevTaskAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevTab {
+    Projects,
+    Workspaces,
+    Scan,
+    Docker,
+    Ports,
+    Environments,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevDockerKind {
+    Container,
+    Compose,
+    Site,
+}
+
+#[derive(Debug, Clone)]
+pub struct DevDockerLogsState {
+    pub title: String,
+    pub kind: DevDockerKind,
+    pub id: String,
+    pub text: Option<String>,
+    pub error: Option<String>,
+    pub loading: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum ComposeConfirmTarget {
+    Compose(String),
+    Site(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct DevComposeConfirmState {
+    pub target: ComposeConfirmTarget,
+    pub title: String,
+    pub plan: ComposeStartPlan,
+}
+
+#[derive(Debug, Clone)]
+pub struct DevScanPreviewItemState {
+    pub item: DevImportItem,
+    pub selected: bool,
+    pub name: String,
+    pub default_task_key: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DevScanPreviewState {
+    pub items: Vec<DevScanPreviewItemState>,
+    pub notes: Vec<String>,
+    pub importing: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DevScanImportConfirm {
+    pub selections: Vec<DevImportSelection>,
+    pub overwrite_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +232,87 @@ pub struct DesktopApp {
     logs_synced: u64,
     logs_capacity: Option<usize>,
 
+    pub(crate) dev_projects: Vec<DevProject>,
+    pub(crate) dev_loading: bool,
+    pub(crate) dev_error: Option<String>,
+    pub(crate) dev_warning: Option<String>,
+    dev_request: u64,
+    pub(crate) dev_query: String,
+    pub(crate) dev_favorites_only: bool,
+    pub(crate) dev_operation: Option<String>,
+    pub(crate) dev_form: Option<DevProjectForm>,
+    pub(crate) close_dev_dialog: bool,
+    pub(crate) dev_delete_confirm: Option<String>,
+    pub(crate) dev_preview: Option<DevExecutionPreview>,
+    pub(crate) dev_runs: Vec<DevTaskSnapshot>,
+    pub(crate) dev_task_operation: Option<(String, String, DevTaskAction)>,
+    pub(crate) dev_logs_open: Option<(String, String)>,
+    pub(crate) dev_logs_view: Option<DevTaskLogView>,
+    pub(crate) dev_logs_error: Option<String>,
+    pub(crate) dev_logs_loading: bool,
+    pub(crate) dev_logs_follow: bool,
+    dev_log_request: u64,
+    pub(crate) dev_tab: DevTab,
+    pub(crate) dev_docker_containers: Vec<DevContainerBinding>,
+    pub(crate) dev_docker_compose: Vec<DevComposeBinding>,
+    pub(crate) dev_docker_sites: Vec<DevNginxSite>,
+    pub(crate) dev_docker_warning: Option<String>,
+    pub(crate) dev_docker_error: Option<String>,
+    pub(crate) dev_docker_loading: bool,
+    dev_docker_request: u64,
+    pub(crate) dev_docker_view: DockerRuntimeView,
+    pub(crate) dev_docker_scan_host_wsl: bool,
+    pub(crate) dev_docker_scan_distro: String,
+    pub(crate) dev_docker_discovery: Option<DockerDiscovery>,
+    pub(crate) dev_docker_discovery_loading: bool,
+    pub(crate) dev_docker_discovery_error: Option<String>,
+    dev_docker_discovery_request: u64,
+    pub(crate) dev_docker_operation: Option<String>,
+    pub(crate) dev_docker_form: Option<DevDockerForm>,
+    pub(crate) close_dev_docker_dialog: bool,
+    pub(crate) dev_docker_delete_confirm: Option<(DevDockerKind, String, String)>,
+    pub(crate) dev_docker_logs: Option<DevDockerLogsState>,
+    dev_docker_logs_request: u64,
+    pub(crate) dev_docker_compose_confirm: Option<DevComposeConfirmState>,
+
+    pub(crate) dev_scan_roots: Vec<DevScanRoot>,
+    pub(crate) dev_scan_warning: Option<String>,
+    pub(crate) dev_scan_roots_loading: bool,
+    dev_scan_roots_request: u64,
+    pub(crate) dev_scan_running: bool,
+    pub(crate) dev_scan_cancelling: bool,
+    pub(crate) dev_scan_error: Option<String>,
+    pub(crate) dev_scan_batch: Option<DevScanBatch>,
+    pub(crate) dev_scan_preview: Option<DevScanPreviewState>,
+    dev_scan_request: u64,
+    dev_scan_cancel: Option<Arc<AtomicBool>>,
+    pub(crate) dev_scan_root_form: Option<DevScanRootFormState>,
+    pub(crate) close_dev_scan_dialog: bool,
+    pub(crate) dev_scan_root_delete_confirm: Option<(String, String)>,
+    pub(crate) dev_scan_import_confirm: Option<DevScanImportConfirm>,
+    pub(crate) dev_ports_view: Option<DevPortsView>,
+    pub(crate) dev_ports_loading: bool,
+    pub(crate) dev_ports_error: Option<String>,
+    dev_ports_request: u64,
+    pub(crate) dev_docker_nginx_result: Option<DevNginxTestResult>,
+    pub(crate) dev_docker_nginx_error: Option<String>,
+    pub(crate) dev_docker_nginx_reload_confirm: Option<DevNginxTestResult>,
+    pub(crate) dev_workspaces: Vec<DevWorkspace>,
+    pub(crate) dev_workspaces_warning: Option<String>,
+    pub(crate) dev_workspaces_loading: bool,
+    dev_workspaces_request: u64,
+    pub(crate) dev_workspace_runs: Vec<WorkspaceRunState>,
+    pub(crate) dev_workspace_preflight: Option<WorkspacePreflight>,
+    pub(crate) dev_workspace_error: Option<String>,
+    pub(crate) dev_workspace_operation: Option<String>,
+    pub(crate) dev_workspace_form: Option<DevWorkspaceFormState>,
+    pub(crate) close_dev_workspace_dialog: bool,
+    pub(crate) dev_workspace_delete_confirm: Option<(String, String)>,
+    pub(crate) dev_environments: Vec<DevEnvironmentView>,
+    pub(crate) dev_environments_loading: bool,
+    pub(crate) dev_environments_error: Option<String>,
+    dev_environments_request: u64,
+
     pub(crate) switching_env: Option<(String, String)>,
     pub(crate) caddy_action: Option<CaddyAction>,
     pub(crate) changing_project: Option<String>,
@@ -235,6 +405,85 @@ impl DesktopApp {
             log_sync_in_flight: false,
             logs_synced: 0,
             logs_capacity: None,
+            dev_projects: Vec::new(),
+            dev_loading: true,
+            dev_error: None,
+            dev_warning: None,
+            dev_request: 0,
+            dev_query: String::new(),
+            dev_favorites_only: false,
+            dev_operation: None,
+            dev_form: None,
+            close_dev_dialog: false,
+            dev_delete_confirm: None,
+            dev_preview: None,
+            dev_runs: Vec::new(),
+            dev_task_operation: None,
+            dev_logs_open: None,
+            dev_logs_view: None,
+            dev_logs_error: None,
+            dev_logs_loading: false,
+            dev_logs_follow: true,
+            dev_log_request: 0,
+            dev_tab: DevTab::Projects,
+            dev_docker_containers: Vec::new(),
+            dev_docker_compose: Vec::new(),
+            dev_docker_sites: Vec::new(),
+            dev_docker_warning: None,
+            dev_docker_error: None,
+            dev_docker_loading: false,
+            dev_docker_request: 0,
+            dev_docker_view: DockerRuntimeView::default(),
+            dev_docker_scan_host_wsl: false,
+            dev_docker_scan_distro: String::new(),
+            dev_docker_discovery: None,
+            dev_docker_discovery_loading: false,
+            dev_docker_discovery_error: None,
+            dev_docker_discovery_request: 0,
+            dev_docker_operation: None,
+            dev_docker_form: None,
+            close_dev_docker_dialog: false,
+            dev_docker_delete_confirm: None,
+            dev_docker_logs: None,
+            dev_docker_logs_request: 0,
+            dev_docker_compose_confirm: None,
+            dev_scan_roots: Vec::new(),
+            dev_scan_warning: None,
+            dev_scan_roots_loading: false,
+            dev_scan_roots_request: 0,
+            dev_scan_running: false,
+            dev_scan_cancelling: false,
+            dev_scan_error: None,
+            dev_scan_batch: None,
+            dev_scan_preview: None,
+            dev_scan_request: 0,
+            dev_scan_cancel: None,
+            dev_scan_root_form: None,
+            close_dev_scan_dialog: false,
+            dev_scan_root_delete_confirm: None,
+            dev_scan_import_confirm: None,
+            dev_ports_view: None,
+            dev_ports_loading: false,
+            dev_ports_error: None,
+            dev_ports_request: 0,
+            dev_docker_nginx_result: None,
+            dev_docker_nginx_error: None,
+            dev_docker_nginx_reload_confirm: None,
+            dev_workspaces: Vec::new(),
+            dev_workspaces_warning: None,
+            dev_workspaces_loading: false,
+            dev_workspaces_request: 0,
+            dev_workspace_runs: Vec::new(),
+            dev_workspace_preflight: None,
+            dev_workspace_error: None,
+            dev_workspace_operation: None,
+            dev_workspace_form: None,
+            close_dev_workspace_dialog: false,
+            dev_workspace_delete_confirm: None,
+            dev_environments: Vec::new(),
+            dev_environments_loading: false,
+            dev_environments_error: None,
+            dev_environments_request: 0,
             switching_env: None,
             caddy_action: None,
             changing_project: None,
@@ -331,6 +580,8 @@ impl DesktopApp {
 
     fn start(&mut self) {
         self.refresh_projects();
+        self.refresh_dev_projects();
+        self.refresh_dev_runs();
         self.refresh_health();
         self.refresh_settings();
         self.refresh_caddy_status();
@@ -391,6 +642,43 @@ impl DesktopApp {
                         app.projects_error = Some(error);
                     }
                 }
+            },
+        );
+    }
+
+    pub(crate) fn refresh_dev_projects(&mut self) {
+        let request = {
+            self.dev_request += 1;
+            self.dev_request
+        };
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::list_dev_projects(&state).await },
+            move |app, result| {
+                if request != app.dev_request {
+                    return;
+                }
+                app.dev_loading = false;
+                match result {
+                    Ok(view) => {
+                        app.dev_projects = view.projects;
+                        app.dev_warning = view.warning;
+                        app.dev_error = None;
+                    }
+                    Err(error) => {
+                        app.dev_error = Some(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn refresh_dev_runs(&mut self) {
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::list_dev_runs(&state).await },
+            |app, snapshots| {
+                app.dev_runs = snapshots;
             },
         );
     }
@@ -881,6 +1169,1786 @@ impl DesktopApp {
             |app, result| {
                 if let Err(error) = result {
                     app.toast_error("取消外部写入失败", error);
+                }
+            },
+        );
+    }
+
+    // ---- Development services ----
+
+    pub(crate) fn open_add_dev_project(&mut self) {
+        self.dev_form = Some(DevProjectForm::new());
+    }
+
+    pub(crate) fn open_edit_dev_project(&mut self, id: &str) {
+        let Some(project) = self.dev_projects.iter().find(|project| project.id == id) else {
+            self.toast_error("无法编辑开发项目", "开发项目不存在或已被删除");
+            return;
+        };
+        self.dev_form = Some(DevProjectForm::from_project(project));
+    }
+
+    pub(crate) fn save_dev_project(&mut self, form: DevProjectForm) {
+        let draft = match form.to_draft() {
+            Ok(draft) => draft,
+            Err(error) => {
+                if let Some(current) = self.dev_form.as_mut() {
+                    current.error = Some(error);
+                }
+                return;
+            }
+        };
+        let editing = form.original_id.clone();
+        if let Some(current) = self.dev_form.as_mut() {
+            current.saving = true;
+            current.error = None;
+        }
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                match editing {
+                    Some(id) => crate::service::update_dev_project(&state, id, draft).await,
+                    None => crate::service::create_dev_project(&state, draft).await,
+                }
+            },
+            |app, result| match result {
+                Ok(project) => {
+                    app.dev_form = None;
+                    app.close_dev_dialog = true;
+                    app.toast_success("开发项目已保存", format!("{} 已保存", project.name));
+                    app.refresh_dev_projects();
+                }
+                Err(error) => {
+                    if let Some(form) = app.dev_form.as_mut() {
+                        form.saving = false;
+                        form.error = Some(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn delete_dev_project(&mut self, id: String) {
+        if self.dev_operation.is_some() {
+            self.toast_info("正在处理其他操作", "请等待当前开发项目操作完成");
+            return;
+        }
+        self.dev_operation = Some(id.clone());
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::delete_dev_project(&state, id.clone()).await;
+                (id, result)
+            },
+            |app, (id, result)| {
+                app.dev_operation = None;
+                match result {
+                    Ok(()) => {
+                        if app
+                            .dev_form
+                            .as_ref()
+                            .and_then(|form| form.original_id.as_deref())
+                            == Some(id.as_str())
+                        {
+                            app.dev_form = None;
+                            app.close_dev_dialog = true;
+                        }
+                        app.toast_success(
+                            "开发项目已删除",
+                            "仅移除配置，本地项目目录与容器未被修改",
+                        );
+                        app.refresh_dev_projects();
+                    }
+                    Err(error) => app.toast_error("删除开发项目失败", error),
+                }
+            },
+        );
+    }
+
+    pub(crate) fn toggle_dev_project_favorite(&mut self, id: String, favorite: bool) {
+        if self.dev_operation.is_some() {
+            self.toast_info("正在处理其他操作", "请等待当前开发项目操作完成");
+            return;
+        }
+        self.dev_operation = Some(id.clone());
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                (
+                    id.clone(),
+                    favorite,
+                    crate::service::set_dev_project_favorite(&state, id, favorite).await,
+                )
+            },
+            |app, (_id, favorite, result)| {
+                app.dev_operation = None;
+                match result {
+                    Ok(project) => {
+                        app.toast_success(
+                            if favorite {
+                                "已收藏开发项目"
+                            } else {
+                                "已取消收藏"
+                            },
+                            project.name,
+                        );
+                        app.refresh_dev_projects();
+                    }
+                    Err(error) => app.toast_error("更新收藏失败", error),
+                }
+            },
+        );
+    }
+
+    pub(crate) fn open_dev_preview(&mut self, project_id: &str, task_id: &str) {
+        let Some(project) = self
+            .dev_projects
+            .iter()
+            .find(|project| project.id == project_id)
+        else {
+            self.toast_error("无法预览", "开发项目不存在或已被删除");
+            return;
+        };
+        let Some(task) = project.task(task_id).or_else(|| project.default_task()) else {
+            self.toast_error("无法预览", "该项目尚未配置启动任务");
+            return;
+        };
+        self.dev_preview = Some(crate::dev::preview_task(
+            &project.name,
+            &project.node_version,
+            task,
+        ));
+    }
+
+    pub(crate) fn start_dev_task(&mut self, project_id: String, task_id: String) {
+        self.run_dev_task_action(project_id, task_id, DevTaskAction::Start);
+    }
+
+    pub(crate) fn stop_dev_task(&mut self, project_id: String, task_id: String) {
+        self.run_dev_task_action(project_id, task_id, DevTaskAction::Stop);
+    }
+
+    pub(crate) fn restart_dev_task(&mut self, project_id: String, task_id: String) {
+        self.run_dev_task_action(project_id, task_id, DevTaskAction::Restart);
+    }
+
+    fn run_dev_task_action(&mut self, project_id: String, task_id: String, action: DevTaskAction) {
+        if self.dev_task_operation.is_some() {
+            self.toast_info("正在处理其他任务操作", "请等待当前启动、停止或重启操作完成");
+            return;
+        }
+        self.dev_task_operation = Some((project_id.clone(), task_id.clone(), action));
+        let state = self.state.clone();
+        let spawn_project = project_id.clone();
+        let spawn_task = task_id.clone();
+        self.spawn(
+            async move {
+                let result = match action {
+                    DevTaskAction::Start => {
+                        crate::service::start_dev_task(&state, spawn_project, spawn_task).await
+                    }
+                    DevTaskAction::Stop => {
+                        crate::service::stop_dev_task(&state, spawn_project, spawn_task).await
+                    }
+                    DevTaskAction::Restart => {
+                        crate::service::restart_dev_task(&state, spawn_project, spawn_task).await
+                    }
+                };
+                (project_id, task_id, action, result)
+            },
+            |app, (project_id, task_id, action, result)| {
+                app.dev_task_operation = None;
+                match result {
+                    Ok(snapshot) => {
+                        app.apply_dev_snapshot(snapshot);
+                        app.refresh_dev_runs();
+                    }
+                    Err(error) => {
+                        app.refresh_dev_runs();
+                        app.toast_error(
+                            match action {
+                                DevTaskAction::Start => "启动任务失败",
+                                DevTaskAction::Stop => "停止任务失败",
+                                DevTaskAction::Restart => "重启任务失败",
+                            },
+                            error,
+                        );
+                    }
+                }
+                let _ = (project_id, task_id);
+            },
+        );
+    }
+
+    fn apply_dev_snapshot(&mut self, snapshot: DevTaskSnapshot) {
+        if let Some(existing) = self
+            .dev_runs
+            .iter_mut()
+            .find(|run| run.project_id == snapshot.project_id && run.task_id == snapshot.task_id)
+        {
+            *existing = snapshot;
+        } else {
+            self.dev_runs.push(snapshot);
+        }
+    }
+
+    pub(crate) fn open_dev_logs(&mut self, project_id: &str, task_id: &str) {
+        self.dev_logs_open = Some((project_id.to_string(), task_id.to_string()));
+        self.dev_logs_view = None;
+        self.dev_logs_error = None;
+        self.dev_logs_follow = true;
+        self.refresh_dev_logs();
+    }
+
+    pub(crate) fn refresh_dev_logs(&mut self) {
+        let Some((project_id, task_id)) = self.dev_logs_open.clone() else {
+            return;
+        };
+        let request = {
+            self.dev_log_request = self.dev_log_request.wrapping_add(1);
+            self.dev_log_request
+        };
+        self.dev_logs_loading = true;
+        self.state.dev_runtime.ack_log_notice();
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::get_dev_task_logs(&state, project_id, task_id).await },
+            move |app, result| {
+                if request != app.dev_log_request {
+                    return;
+                }
+                app.dev_logs_loading = false;
+                match result {
+                    Ok(view) => {
+                        app.dev_logs_view = Some(view);
+                        app.dev_logs_error = None;
+                    }
+                    Err(error) => app.dev_logs_error = Some(error),
+                }
+            },
+        );
+    }
+
+    pub(crate) fn close_dev_logs(&mut self) {
+        self.dev_logs_open = None;
+        self.dev_logs_view = None;
+        self.dev_logs_error = None;
+        self.dev_logs_loading = false;
+        self.dev_log_request = self.dev_log_request.wrapping_add(1);
+    }
+
+    pub(crate) fn clear_dev_logs(&mut self) {
+        let Some((project_id, task_id)) = self.dev_logs_open.clone() else {
+            return;
+        };
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::clear_dev_task_logs(&state, project_id, task_id).await },
+            |app, result| match result {
+                Ok(()) => app.refresh_dev_logs(),
+                Err(error) => app.toast_error("清空任务日志失败", error),
+            },
+        );
+    }
+
+    // ---- Docker / Compose / Nginx ----
+
+    pub(crate) fn set_dev_tab(&mut self, tab: DevTab) {
+        if self.dev_tab == tab {
+            return;
+        }
+        self.dev_tab = tab;
+        match tab {
+            DevTab::Docker => {
+                self.refresh_dev_docker_resources();
+                self.refresh_dev_docker_state(false);
+                if self.dev_docker_discovery.is_none() && !self.dev_docker_discovery_loading {
+                    self.scan_dev_docker();
+                }
+            }
+            DevTab::Scan => {
+                self.refresh_dev_scan_roots();
+            }
+            DevTab::Workspaces => {
+                self.refresh_dev_workspaces();
+                self.refresh_dev_docker_resources();
+            }
+            DevTab::Ports => {
+                self.refresh_dev_ports();
+            }
+            DevTab::Environments => {
+                self.refresh_dev_scan_roots();
+                if self.dev_environments.is_empty() && !self.dev_environments_loading {
+                    self.refresh_dev_environments();
+                }
+            }
+            DevTab::Projects => {}
+        }
+    }
+
+    pub(crate) fn refresh_dev_workspaces(&mut self) {
+        let request = {
+            self.dev_workspaces_request = self.dev_workspaces_request.wrapping_add(1);
+            self.dev_workspaces_request
+        };
+        self.dev_workspaces_loading = true;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::list_dev_workspaces(&state).await },
+            move |app, view| {
+                if request != app.dev_workspaces_request {
+                    return;
+                }
+                app.dev_workspaces_loading = false;
+                app.dev_workspaces = view.workspaces;
+                app.dev_workspace_runs = view.runs;
+                app.dev_workspaces_warning = view.warning;
+            },
+        );
+    }
+
+    pub(crate) fn preview_dev_workspace(&mut self, id: String) {
+        let key = format!("preview:{id}");
+        if self.dev_workspace_operation.is_some() {
+            return;
+        }
+        self.dev_workspace_operation = Some(key);
+        self.dev_workspace_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::preview_dev_workspace_start(&state, &id).await },
+            |app, result| {
+                app.dev_workspace_operation = None;
+                match result {
+                    Ok(preflight) => {
+                        if !preflight.can_start {
+                            app.dev_workspace_error =
+                                Some(format!("预检未通过：{}", preflight.issues.join("；")));
+                        } else {
+                            app.dev_workspace_error = None;
+                        }
+                        app.dev_workspace_preflight = Some(preflight);
+                    }
+                    Err(error) => {
+                        app.dev_workspace_error = Some(error.clone());
+                        app.toast_error("工作空间预检失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn start_dev_workspace(&mut self, id: String) {
+        if self.dev_workspace_operation.is_some() {
+            return;
+        }
+        self.dev_workspace_operation = Some(format!("start:{id}"));
+        self.dev_workspace_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::start_dev_workspace(&state, id).await },
+            |app, result| {
+                app.dev_workspace_operation = None;
+                match result {
+                    Ok(preflight) => {
+                        app.dev_workspace_preflight = Some(preflight);
+                        app.dev_workspace_error = None;
+                        app.toast_info("工作空间启动中", "已通过预检，正在按依赖顺序启动任务");
+                        app.refresh_dev_workspaces();
+                    }
+                    Err(error) => {
+                        app.dev_workspace_error = Some(error.clone());
+                        app.toast_error("无法启动工作空间", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn retry_dev_workspace(&mut self, id: String) {
+        if self.dev_workspace_operation.is_some() {
+            return;
+        }
+        self.dev_workspace_operation = Some(format!("retry:{id}"));
+        self.dev_workspace_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::retry_dev_workspace(&state, id).await },
+            |app, result| {
+                app.dev_workspace_operation = None;
+                match result {
+                    Ok(()) => {
+                        app.dev_workspace_error = None;
+                        app.toast_info(
+                            "重试失败分支",
+                            "已重新排队失败与跳过的任务，已就绪任务继续复用",
+                        );
+                        app.refresh_dev_workspaces();
+                    }
+                    Err(error) => {
+                        app.dev_workspace_error = Some(error.clone());
+                        app.toast_error("无法重试工作空间", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn stop_dev_workspace(&mut self, id: String) {
+        if self.dev_workspace_operation.is_some() {
+            return;
+        }
+        self.dev_workspace_operation = Some(format!("stop:{id}"));
+        self.dev_workspace_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::stop_dev_workspace(&state, id).await },
+            |app, result| {
+                app.dev_workspace_operation = None;
+                match result {
+                    Ok(run) => {
+                        app.dev_workspace_error = None;
+                        app.toast_success("工作空间已释放", run.message);
+                        app.refresh_dev_workspaces();
+                    }
+                    Err(error) => {
+                        app.dev_workspace_error = Some(error.clone());
+                        app.toast_error("释放工作空间失败", error);
+                        app.refresh_dev_workspaces();
+                    }
+                }
+            },
+        );
+    }
+
+    fn workspace_nginx_site_options(&self) -> Vec<(String, String)> {
+        self.dev_docker_sites
+            .iter()
+            .map(|site| {
+                (
+                    site.id.clone(),
+                    format!("{}（{}）", site.name, site.mode.label()),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn open_add_dev_workspace(&mut self) {
+        let sites = self.workspace_nginx_site_options();
+        self.dev_workspace_form = Some(DevWorkspaceFormState::new(&self.dev_projects, sites));
+        self.close_dev_workspace_dialog = false;
+    }
+
+    pub(crate) fn open_edit_dev_workspace(&mut self, id: &str) {
+        let Some(workspace) = self
+            .dev_workspaces
+            .iter()
+            .find(|workspace| workspace.id == id)
+        else {
+            self.toast_error("无法编辑工作空间", "工作空间不存在或已被删除");
+            return;
+        };
+        let sites = self.workspace_nginx_site_options();
+        self.dev_workspace_form = Some(DevWorkspaceFormState::from_workspace(
+            workspace,
+            &self.dev_projects,
+            sites,
+        ));
+        self.close_dev_workspace_dialog = false;
+    }
+
+    pub(crate) fn save_dev_workspace_form(&mut self, mut form: DevWorkspaceFormState) {
+        let draft = match form.to_draft() {
+            Ok(draft) => draft,
+            Err(error) => {
+                form.error = Some(error);
+                self.dev_workspace_form = Some(form);
+                return;
+            }
+        };
+        let editing = form.original_id.clone();
+        form.saving = true;
+        form.error = None;
+        self.dev_workspace_form = Some(form);
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                match editing {
+                    Some(id) => crate::service::update_dev_workspace(&state, id, draft)
+                        .await
+                        .map(|workspace| workspace.name),
+                    None => crate::service::create_dev_workspace(&state, draft)
+                        .await
+                        .map(|workspace| workspace.name),
+                }
+            },
+            |app, result| match result {
+                Ok(name) => {
+                    app.dev_workspace_form = None;
+                    app.close_dev_workspace_dialog = true;
+                    app.toast_success("已保存", name);
+                    app.dev_workspace_preflight = None;
+                    app.refresh_dev_workspaces();
+                }
+                Err(error) => {
+                    if let Some(form) = app.dev_workspace_form.as_mut() {
+                        form.saving = false;
+                        form.error = Some(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn ask_delete_dev_workspace(&mut self, id: String, name: String) {
+        self.dev_workspace_delete_confirm = Some((id, name));
+    }
+
+    pub(crate) fn confirm_delete_dev_workspace(&mut self) {
+        let Some((id, _name)) = self.dev_workspace_delete_confirm.take() else {
+            return;
+        };
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::delete_dev_workspace(&state, id).await },
+            |app, result| match result {
+                Ok(()) => {
+                    app.toast_success(
+                        "工作空间已删除",
+                        "任务、项目与运行中的进程不会自动删除或停止",
+                    );
+                    app.dev_workspace_preflight = None;
+                    app.refresh_dev_workspaces();
+                }
+                Err(error) => app.toast_error("删除工作空间失败", error),
+            },
+        );
+    }
+
+    pub(crate) fn refresh_dev_ports(&mut self) {
+        let request = {
+            self.dev_ports_request = self.dev_ports_request.wrapping_add(1);
+            self.dev_ports_request
+        };
+        self.dev_ports_loading = true;
+        self.dev_ports_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::get_dev_ports_view(&state).await },
+            move |app, result| {
+                if request != app.dev_ports_request {
+                    return;
+                }
+                app.dev_ports_loading = false;
+                match result {
+                    Ok(view) => {
+                        app.dev_ports_view = Some(view);
+                        app.dev_ports_error = None;
+                    }
+                    Err(error) => {
+                        app.dev_ports_error = Some(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn test_dev_docker_nginx(&mut self, id: String) {
+        let key = format!("nginx-test:{id}");
+        if !self.begin_dev_docker_operation(key) {
+            return;
+        }
+        self.dev_docker_nginx_result = None;
+        self.dev_docker_nginx_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::test_dev_nginx_container(&state, id).await },
+            |app, result| {
+                app.dev_docker_operation = None;
+                match result {
+                    Ok(result) => {
+                        app.dev_docker_nginx_result = Some(result);
+                        app.dev_docker_nginx_error = None;
+                        app.toast_success(
+                            "Nginx 配置检查通过",
+                            "已执行 nginx -T 与 nginx -t；尚未重载容器内 Nginx",
+                        );
+                    }
+                    Err(error) => {
+                        app.dev_docker_nginx_result = None;
+                        app.dev_docker_nginx_error = Some(error.clone());
+                        app.toast_error("Nginx 配置检查失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn ask_reload_dev_docker_nginx(&mut self) {
+        let Some(result) = self.dev_docker_nginx_result.clone() else {
+            self.toast_info("无法重载 Nginx", "请先完成 Nginx 配置检查");
+            return;
+        };
+        if result.token.trim().is_empty() {
+            self.toast_info(
+                "需要重新检查",
+                "上次检查凭据已使用或失效，请重新执行 Nginx 检查",
+            );
+            return;
+        }
+        self.dev_docker_nginx_reload_confirm = Some(result);
+    }
+
+    pub(crate) fn cancel_dev_docker_nginx_reload(&mut self) {
+        self.dev_docker_nginx_reload_confirm = None;
+    }
+
+    pub(crate) fn confirm_dev_docker_nginx_reload(&mut self) {
+        let Some(result) = self.dev_docker_nginx_reload_confirm.take() else {
+            return;
+        };
+        let key = format!("nginx-reload:{}", result.binding_id);
+        if !self.begin_dev_docker_operation(key) {
+            self.dev_docker_nginx_reload_confirm = Some(result);
+            return;
+        }
+        let binding_id = result.binding_id.clone();
+        let token = result.token.clone();
+        self.dev_docker_nginx_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                crate::service::reload_dev_nginx_container(&state, binding_id, token, true).await
+            },
+            |app, result| {
+                app.dev_docker_operation = None;
+                match result {
+                    Ok(outcome) => {
+                        if let Some(current) = app.dev_docker_nginx_result.as_mut() {
+                            if current.binding_id == outcome.binding_id {
+                                current.token.clear();
+                                current.affected_sites = outcome.affected_sites.clone();
+                                current.unmatched_sites = outcome.unmatched_sites.clone();
+                                current.test_output = outcome.reload_output.clone();
+                            }
+                        }
+                        app.dev_docker_nginx_error = None;
+                        app.toast_success(
+                            "Nginx 已确认重载",
+                            format!(
+                                "已执行 nginx -s reload，{} 个已配置站点受影响；不会停止容器",
+                                outcome.affected_sites.len()
+                            ),
+                        );
+                    }
+                    Err(error) => {
+                        if let Some(current) = app.dev_docker_nginx_result.as_mut() {
+                            current.token.clear();
+                        }
+                        app.dev_docker_nginx_error = Some(error.clone());
+                        app.toast_error("Nginx 重载失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    fn build_scan_preview_state(preview: DevImportPreview) -> DevScanPreviewState {
+        let DevImportPreview { items, notes, .. } = preview;
+        let items = items
+            .into_iter()
+            .map(|item| {
+                let selected = item.selected_by_default;
+                let name = item.entry.project.name.clone();
+                let default_task_key = item
+                    .entry
+                    .project
+                    .default_task_key
+                    .clone()
+                    .unwrap_or_default();
+                DevScanPreviewItemState {
+                    item,
+                    selected,
+                    name,
+                    default_task_key,
+                }
+            })
+            .collect();
+        DevScanPreviewState {
+            items,
+            notes,
+            importing: false,
+            error: None,
+        }
+    }
+
+    pub(crate) fn refresh_dev_scan_roots(&mut self) {
+        let request = {
+            self.dev_scan_roots_request = self.dev_scan_roots_request.wrapping_add(1);
+            self.dev_scan_roots_request
+        };
+        self.dev_scan_roots_loading = true;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::list_dev_scan_roots(&state).await },
+            move |app, view| {
+                if request != app.dev_scan_roots_request {
+                    return;
+                }
+                app.dev_scan_roots_loading = false;
+                app.dev_scan_roots = view.roots;
+                app.dev_scan_warning = view.warning;
+            },
+        );
+    }
+
+    pub(crate) fn start_dev_scan(&mut self, root_ids: Option<Vec<String>>) {
+        if self.dev_scan_running
+            || self
+                .dev_scan_preview
+                .as_ref()
+                .is_some_and(|preview| preview.importing)
+        {
+            return;
+        }
+        let request = {
+            self.dev_scan_request = self.dev_scan_request.wrapping_add(1);
+            self.dev_scan_request
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.dev_scan_cancel = Some(cancel.clone());
+        self.dev_scan_running = true;
+        self.dev_scan_cancelling = false;
+        self.dev_scan_error = None;
+        self.dev_scan_batch = None;
+        self.dev_scan_preview = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::scan_dev_roots(&state, root_ids, cancel).await;
+                let preview = match &result {
+                    Ok(batch) if !batch.cancelled && !batch.entries.is_empty() => {
+                        Some(crate::service::preview_dev_scan_import(&state, &batch.entries).await)
+                    }
+                    _ => None,
+                };
+                (result, preview)
+            },
+            move |app, (result, preview)| {
+                if request != app.dev_scan_request {
+                    return;
+                }
+                app.dev_scan_running = false;
+                app.dev_scan_cancelling = false;
+                app.dev_scan_cancel = None;
+                match result {
+                    Ok(batch) => {
+                        let cancelled = batch.cancelled;
+                        let entry_count = batch.entries.len();
+                        let root_errors = batch
+                            .roots
+                            .iter()
+                            .filter(|outcome| outcome.error.is_some())
+                            .count();
+                        app.dev_scan_batch = Some(batch);
+                        if cancelled {
+                            app.dev_scan_preview = None;
+                            app.dev_scan_error =
+                                Some("扫描已取消，未生成导入预览；已完成部分不会自动导入".into());
+                            app.toast_info("扫描已取消", "不会自动导入任何扫描结果");
+                        } else {
+                            match preview {
+                                Some(Ok(preview)) => {
+                                    app.dev_scan_preview =
+                                        Some(Self::build_scan_preview_state(preview));
+                                    app.dev_scan_error = None;
+                                }
+                                Some(Err(error)) => {
+                                    app.dev_scan_preview = None;
+                                    app.dev_scan_error = Some(format!("无法生成导入预览：{error}"));
+                                }
+                                None => {
+                                    app.dev_scan_preview = None;
+                                    app.dev_scan_error = None;
+                                }
+                            }
+                            if entry_count == 0 {
+                                if root_errors > 0 {
+                                    app.toast_error(
+                                        "扫描未完成",
+                                        format!("{root_errors} 个根目录扫描失败，请查看根目录结果"),
+                                    );
+                                } else {
+                                    app.toast_info("扫描完成", "未发现可导入的开发项目");
+                                }
+                            } else if root_errors > 0 {
+                                app.toast_info(
+                                    "扫描完成",
+                                    format!(
+                                        "发现 {entry_count} 个项目，{root_errors} 个根目录失败"
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        app.dev_scan_batch = None;
+                        app.dev_scan_preview = None;
+                        app.dev_scan_error = Some(error.clone());
+                        app.toast_error("扫描失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn cancel_dev_scan(&mut self) {
+        if let Some(cancel) = &self.dev_scan_cancel {
+            cancel.store(true, Ordering::Release);
+            self.dev_scan_cancelling = true;
+        }
+    }
+
+    pub(crate) fn open_add_dev_scan_root(&mut self) {
+        self.dev_scan_root_form = Some(DevScanRootFormState::new());
+        self.close_dev_scan_dialog = false;
+    }
+
+    pub(crate) fn open_edit_dev_scan_root(&mut self, id: &str) {
+        let Some(root) = self.dev_scan_roots.iter().find(|root| root.id == id) else {
+            self.toast_error("无法编辑扫描根目录", "扫描根目录不存在或已被删除");
+            return;
+        };
+        self.dev_scan_root_form = Some(DevScanRootFormState::from_root(root));
+        self.close_dev_scan_dialog = false;
+    }
+
+    pub(crate) fn save_dev_scan_root_form(&mut self, mut form: DevScanRootFormState) {
+        let draft = match form.to_draft() {
+            Ok(draft) => draft,
+            Err(error) => {
+                form.error = Some(error);
+                self.dev_scan_root_form = Some(form);
+                return;
+            }
+        };
+        let editing = form.original_id.clone();
+        form.saving = true;
+        form.error = None;
+        self.dev_scan_root_form = Some(form);
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                match editing {
+                    Some(id) => crate::service::update_dev_scan_root(&state, id, draft)
+                        .await
+                        .map(|_| ()),
+                    None => crate::service::create_dev_scan_root(&state, draft)
+                        .await
+                        .map(|_| ()),
+                }
+            },
+            |app, result| match result {
+                Ok(()) => {
+                    app.dev_scan_root_form = None;
+                    app.close_dev_scan_dialog = true;
+                    app.toast_success("已保存", "扫描根目录已保存");
+                    app.refresh_dev_scan_roots();
+                }
+                Err(error) => {
+                    if let Some(form) = app.dev_scan_root_form.as_mut() {
+                        form.saving = false;
+                        form.error = Some(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn ask_delete_dev_scan_root(&mut self, id: String, label: String) {
+        self.dev_scan_root_delete_confirm = Some((id, label));
+    }
+
+    pub(crate) fn confirm_delete_dev_scan_root(&mut self) {
+        let Some((id, _label)) = self.dev_scan_root_delete_confirm.take() else {
+            return;
+        };
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::delete_dev_scan_root(&state, id).await },
+            |app, result| match result {
+                Ok(()) => {
+                    app.toast_success("已删除", "扫描根目录已移除；不会删除项目文件或已有开发项目");
+                    app.dev_scan_preview = None;
+                    app.dev_scan_batch = None;
+                    app.refresh_dev_scan_roots();
+                }
+                Err(error) => {
+                    app.toast_error("删除扫描根目录失败", error);
+                    app.refresh_dev_scan_roots();
+                }
+            },
+        );
+    }
+
+    pub(crate) fn toggle_dev_scan_root(&mut self, id: String, enabled: bool) {
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::set_dev_scan_root_enabled(&state, id, enabled).await },
+            |app, result| match result {
+                Ok(root) => {
+                    app.toast_info(
+                        "扫描根目录",
+                        format!(
+                            "{} 已{}",
+                            if root.label.trim().is_empty() {
+                                root.path.as_str()
+                            } else {
+                                root.label.as_str()
+                            },
+                            if root.enabled { "启用" } else { "停用" }
+                        ),
+                    );
+                    app.refresh_dev_scan_roots();
+                }
+                Err(error) => {
+                    app.toast_error("更新扫描根目录失败", error);
+                    app.refresh_dev_scan_roots();
+                }
+            },
+        );
+    }
+
+    pub(crate) fn build_scan_import_selections(
+        &self,
+    ) -> Result<(Vec<DevImportSelection>, Vec<String>), String> {
+        let Some(preview) = self.dev_scan_preview.as_ref() else {
+            return Err("当前没有可导入的扫描预览".into());
+        };
+        let mut selections = Vec::new();
+        let mut overwrite_names = Vec::new();
+        for item in &preview.items {
+            if !item.selected {
+                continue;
+            }
+            let candidate_name = item.item.entry.project.name.trim();
+            let name = item.name.trim();
+            if name.is_empty() {
+                return Err(format!("项目「{candidate_name}」的名称不能为空"));
+            }
+            if item.item.entry.project.tasks.is_empty() {
+                return Err(format!("项目「{name}」缺少可导入的启动任务"));
+            }
+            if item.default_task_key.trim().is_empty() {
+                return Err(format!("请为「{name}」选择默认启动任务"));
+            }
+            let directory_conflict = item.item.status == DevImportStatus::Conflict
+                && item.item.existing_project_id.is_some()
+                && !item.item.name_conflict;
+            selections.push(DevImportSelection {
+                key: item.item.entry.key.clone(),
+                name: (name != candidate_name).then(|| name.to_string()),
+                default_task_key: item.default_task_key.clone(),
+                overwrite_existing: directory_conflict,
+                expected_existing_id: if directory_conflict {
+                    item.item.existing_project_id.clone()
+                } else {
+                    None
+                },
+            });
+            if directory_conflict {
+                overwrite_names.push(
+                    item.item
+                        .existing_project_name
+                        .clone()
+                        .unwrap_or_else(|| name.to_string()),
+                );
+            }
+        }
+        if selections.is_empty() {
+            return Err("请选择要导入的项目".into());
+        }
+        Ok((selections, overwrite_names))
+    }
+
+    pub(crate) fn begin_dev_scan_import(
+        &mut self,
+        selections: Vec<DevImportSelection>,
+        overwrite_names: Vec<String>,
+    ) {
+        if !overwrite_names.is_empty() {
+            self.dev_scan_import_confirm = Some(DevScanImportConfirm {
+                selections,
+                overwrite_names,
+            });
+            return;
+        }
+        self.submit_dev_scan_import(selections);
+    }
+
+    pub(crate) fn confirm_dev_scan_import(&mut self) {
+        let Some(confirm) = self.dev_scan_import_confirm.take() else {
+            return;
+        };
+        self.submit_dev_scan_import(confirm.selections);
+    }
+
+    pub(crate) fn cancel_dev_scan_import_confirm(&mut self) {
+        self.dev_scan_import_confirm = None;
+    }
+
+    fn submit_dev_scan_import(&mut self, selections: Vec<DevImportSelection>) {
+        if self.dev_scan_running
+            || self
+                .dev_scan_preview
+                .as_ref()
+                .is_some_and(|preview| preview.importing)
+        {
+            return;
+        }
+        let request = {
+            self.dev_scan_request = self.dev_scan_request.wrapping_add(1);
+            self.dev_scan_request
+        };
+        if let Some(preview) = self.dev_scan_preview.as_mut() {
+            preview.importing = true;
+            preview.error = None;
+        }
+        let entries = self
+            .dev_scan_batch
+            .as_ref()
+            .map(|batch| batch.entries.clone())
+            .unwrap_or_default();
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::import_dev_scan_projects(&state, selections).await;
+                let preview = if result.is_ok() && !entries.is_empty() {
+                    crate::service::preview_dev_scan_import(&state, &entries)
+                        .await
+                        .ok()
+                } else {
+                    None
+                };
+                (result, preview)
+            },
+            move |app, (result, preview)| {
+                if request != app.dev_scan_request {
+                    return;
+                }
+                if let Some(preview_state) = app.dev_scan_preview.as_mut() {
+                    preview_state.importing = false;
+                }
+                match result {
+                    Ok(report) => {
+                        if let Some(preview) = preview {
+                            app.dev_scan_preview = Some(Self::build_scan_preview_state(preview));
+                        }
+                        app.toast_success(
+                            "扫描导入完成",
+                            format!(
+                                "新增 {}，更新 {}，跳过 {}",
+                                report.imported.len(),
+                                report.updated.len(),
+                                report.skipped.len()
+                            ),
+                        );
+                        app.refresh_dev_projects();
+                    }
+                    Err(error) => {
+                        if let Some(preview_state) = app.dev_scan_preview.as_mut() {
+                            preview_state.error = Some(error.clone());
+                        }
+                        app.toast_error("导入失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn refresh_dev_environments(&mut self) {
+        let request = {
+            self.dev_environments_request = self.dev_environments_request.wrapping_add(1);
+            self.dev_environments_request
+        };
+        self.dev_environments_loading = true;
+        self.dev_environments_error = None;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::detect_dev_environments(&state).await },
+            move |app, views| {
+                if request != app.dev_environments_request {
+                    return;
+                }
+                app.dev_environments_loading = false;
+                app.dev_environments = views;
+                app.dev_environments_error = None;
+            },
+        );
+    }
+
+    pub(crate) fn refresh_dev_docker_resources(&mut self) {
+        let request = {
+            self.dev_docker_request = self.dev_docker_request.wrapping_add(1);
+            self.dev_docker_request
+        };
+        self.dev_docker_loading = true;
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::list_dev_docker_resources(&state).await },
+            move |app, view| {
+                if request != app.dev_docker_request {
+                    return;
+                }
+                app.dev_docker_loading = false;
+                app.dev_docker_containers = view.containers;
+                app.dev_docker_compose = view.compose_projects;
+                app.dev_docker_sites = view.nginx_sites;
+                app.dev_docker_warning = view.warning;
+            },
+        );
+    }
+
+    pub(crate) fn refresh_dev_docker_state(&mut self, refresh_backend: bool) {
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                if refresh_backend {
+                    crate::service::refresh_dev_docker_view(&state).await
+                } else {
+                    crate::service::get_dev_docker_view(&state).await
+                }
+            },
+            |app, result| match result {
+                Ok(view) => {
+                    app.dev_docker_view = view;
+                    app.dev_docker_error = None;
+                }
+                Err(error) => app.dev_docker_error = Some(error),
+            },
+        );
+    }
+
+    pub(crate) fn scan_dev_docker(&mut self) {
+        let request = {
+            self.dev_docker_discovery_request = self.dev_docker_discovery_request.wrapping_add(1);
+            self.dev_docker_discovery_request
+        };
+        self.dev_docker_discovery_loading = true;
+        self.dev_docker_discovery_error = None;
+        self.dev_docker_discovery = None;
+        let host = if self.dev_docker_scan_host_wsl {
+            DockerHost::Wsl {
+                distro: self.dev_docker_scan_distro.trim().to_string(),
+            }
+        } else {
+            DockerHost::Windows
+        };
+        let state = self.state.clone();
+        self.spawn(
+            async move { crate::service::discover_dev_docker(&state, host).await },
+            move |app, result| {
+                if request != app.dev_docker_discovery_request {
+                    return;
+                }
+                app.dev_docker_discovery_loading = false;
+                match result {
+                    Ok(discovery) => {
+                        app.dev_docker_discovery = Some(discovery);
+                        app.dev_docker_discovery_error = None;
+                    }
+                    Err(error) => {
+                        app.dev_docker_discovery_error = Some(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn open_add_dev_docker_container(&mut self) {
+        self.dev_docker_form = Some(DevDockerForm::Container(DevContainerFormState::new()));
+        self.close_dev_docker_dialog = false;
+    }
+
+    pub(crate) fn open_prefilled_dev_docker_container(
+        &mut self,
+        host: DockerHost,
+        container_id: &str,
+        container_name: &str,
+    ) {
+        self.dev_docker_form = Some(DevDockerForm::Container(DevContainerFormState::prefilled(
+            host,
+            container_id,
+            container_name,
+        )));
+        self.close_dev_docker_dialog = false;
+    }
+
+    pub(crate) fn open_edit_dev_docker_container(&mut self, id: &str) {
+        let Some(binding) = self
+            .dev_docker_containers
+            .iter()
+            .find(|binding| binding.id == id)
+        else {
+            self.toast_error("无法编辑容器绑定", "容器绑定不存在或已被删除");
+            return;
+        };
+        self.dev_docker_form = Some(DevDockerForm::Container(
+            DevContainerFormState::from_binding(binding),
+        ));
+        self.close_dev_docker_dialog = false;
+    }
+
+    pub(crate) fn open_add_dev_docker_compose(&mut self) {
+        self.dev_docker_form = Some(DevDockerForm::Compose(DevComposeFormState::new()));
+        self.close_dev_docker_dialog = false;
+    }
+
+    pub(crate) fn open_edit_dev_docker_compose(&mut self, id: &str) {
+        let Some(binding) = self
+            .dev_docker_compose
+            .iter()
+            .find(|binding| binding.id == id)
+        else {
+            self.toast_error("无法编辑 Compose 项目", "Compose 项目不存在或已被删除");
+            return;
+        };
+        self.dev_docker_form = Some(DevDockerForm::Compose(DevComposeFormState::from_binding(
+            binding,
+        )));
+        self.close_dev_docker_dialog = false;
+    }
+
+    fn nginx_form_options(
+        &self,
+    ) -> (
+        Vec<(String, String)>,
+        Vec<(String, String)>,
+        Vec<(String, String, String)>,
+    ) {
+        let containers = self
+            .dev_docker_containers
+            .iter()
+            .map(|binding| {
+                let suffix = if binding.container_name.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", binding.container_name.trim())
+                };
+                (
+                    binding.id.clone(),
+                    format!("{}（{}{}）", binding.name, binding.host.label(), suffix),
+                )
+            })
+            .collect();
+        let composes = self
+            .dev_docker_compose
+            .iter()
+            .map(|binding| {
+                (
+                    binding.id.clone(),
+                    format!("{}（{}）", binding.name, binding.host.label()),
+                )
+            })
+            .collect();
+        let mut upstreams = Vec::new();
+        for project in &self.dev_projects {
+            for task in &project.tasks {
+                upstreams.push((
+                    project.id.clone(),
+                    task.id.clone(),
+                    format!("{} / {}", project.name, task.name),
+                ));
+            }
+        }
+        (containers, composes, upstreams)
+    }
+
+    pub(crate) fn open_add_dev_docker_nginx_site(&mut self) {
+        let (containers, composes, upstreams) = self.nginx_form_options();
+        self.dev_docker_form = Some(DevDockerForm::Nginx(DevNginxFormState::new(
+            containers, composes, upstreams,
+        )));
+        self.close_dev_docker_dialog = false;
+    }
+
+    pub(crate) fn open_edit_dev_docker_nginx_site(&mut self, id: &str) {
+        let Some(site) = self.dev_docker_sites.iter().find(|site| site.id == id) else {
+            self.toast_error("无法编辑 Nginx 站点", "Nginx 站点不存在或已被删除");
+            return;
+        };
+        let (containers, composes, upstreams) = self.nginx_form_options();
+        self.dev_docker_form = Some(DevDockerForm::Nginx(DevNginxFormState::from_site(
+            site, containers, composes, upstreams,
+        )));
+        self.close_dev_docker_dialog = false;
+    }
+
+    pub(crate) fn save_dev_docker_form(&mut self, form: DevDockerForm) {
+        enum Prepared {
+            Container(Option<String>, crate::dev::DevContainerDraft),
+            Compose(Option<String>, crate::dev::DevComposeDraft),
+            Nginx(Option<String>, crate::dev::DevNginxSiteDraft),
+        }
+        let prepared = match &form {
+            DevDockerForm::Container(field) => field
+                .to_draft()
+                .map(|draft| Prepared::Container(field.original_id.clone(), draft)),
+            DevDockerForm::Compose(field) => field
+                .to_draft()
+                .map(|draft| Prepared::Compose(field.original_id.clone(), draft)),
+            DevDockerForm::Nginx(field) => field
+                .to_draft()
+                .map(|draft| Prepared::Nginx(field.original_id.clone(), draft)),
+        };
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                if let Some(current) = self.dev_docker_form.as_mut() {
+                    current.set_error(error);
+                }
+                return;
+            }
+        };
+        if let Some(current) = self.dev_docker_form.as_mut() {
+            current.begin_saving();
+        }
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                let result = match prepared {
+                    Prepared::Container(editing, draft) => match editing {
+                        Some(id) => crate::service::update_dev_container(&state, id, draft).await,
+                        None => crate::service::create_dev_container(&state, draft).await,
+                    }
+                    .map(|binding| binding.name),
+                    Prepared::Compose(editing, draft) => match editing {
+                        Some(id) => crate::service::update_dev_compose(&state, id, draft).await,
+                        None => crate::service::create_dev_compose(&state, draft).await,
+                    }
+                    .map(|binding| binding.name),
+                    Prepared::Nginx(editing, draft) => match editing {
+                        Some(id) => crate::service::update_dev_nginx_site(&state, id, draft).await,
+                        None => crate::service::create_dev_nginx_site(&state, draft).await,
+                    }
+                    .map(|site| site.name),
+                };
+                result
+            },
+            |app, result| match result {
+                Ok(name) => {
+                    app.dev_docker_form = None;
+                    app.close_dev_docker_dialog = true;
+                    app.toast_success("已保存", name);
+                    app.refresh_dev_docker_resources();
+                    app.refresh_dev_docker_state(false);
+                    if app.dev_tab == DevTab::Docker {
+                        app.scan_dev_docker();
+                    }
+                }
+                Err(error) => {
+                    if let Some(current) = app.dev_docker_form.as_mut() {
+                        current.set_error(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn ask_delete_dev_docker(&mut self, kind: DevDockerKind, id: String, name: String) {
+        self.dev_docker_delete_confirm = Some((kind, id, name));
+    }
+
+    pub(crate) fn confirm_delete_dev_docker(&mut self) {
+        let Some((kind, id, name)) = self.dev_docker_delete_confirm.take() else {
+            return;
+        };
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                let result = match kind {
+                    DevDockerKind::Container => {
+                        crate::service::delete_dev_container(&state, id).await
+                    }
+                    DevDockerKind::Compose => crate::service::delete_dev_compose(&state, id).await,
+                    DevDockerKind::Site => crate::service::delete_dev_nginx_site(&state, id).await,
+                };
+                result
+            },
+            move |app, result| match result {
+                Ok(()) => {
+                    app.toast_success("已删除", format!("{name} 已从配置中移除，未删除容器或卷"));
+                    app.refresh_dev_docker_resources();
+                    app.refresh_dev_docker_state(false);
+                    if app.dev_tab == DevTab::Docker {
+                        app.scan_dev_docker();
+                    }
+                }
+                Err(error) => app.toast_error("删除失败", error),
+            },
+        );
+    }
+
+    pub(crate) fn open_dev_docker_logs(&mut self, kind: DevDockerKind, id: String, title: String) {
+        self.dev_docker_logs = Some(DevDockerLogsState {
+            title,
+            kind,
+            id,
+            text: None,
+            error: None,
+            loading: false,
+        });
+        self.refresh_dev_docker_logs();
+    }
+
+    pub(crate) fn refresh_dev_docker_logs(&mut self) {
+        let Some(logs) = self.dev_docker_logs.as_ref() else {
+            return;
+        };
+        let request = {
+            self.dev_docker_logs_request = self.dev_docker_logs_request.wrapping_add(1);
+            self.dev_docker_logs_request
+        };
+        let kind = logs.kind;
+        let id = logs.id.clone();
+        if let Some(logs) = self.dev_docker_logs.as_mut() {
+            logs.loading = true;
+            logs.error = None;
+        }
+        let state = self.state.clone();
+        self.spawn(
+            async move {
+                match kind {
+                    DevDockerKind::Container => {
+                        crate::service::get_dev_container_logs(&state, id).await
+                    }
+                    DevDockerKind::Compose => {
+                        crate::service::get_dev_compose_logs(&state, id).await
+                    }
+                    DevDockerKind::Site => {
+                        Err("Nginx 站点请查看其容器或 Compose 项目的日志".into())
+                    }
+                }
+            },
+            move |app, result| {
+                if request != app.dev_docker_logs_request {
+                    return;
+                }
+                let Some(logs) = app.dev_docker_logs.as_mut() else {
+                    return;
+                };
+                logs.loading = false;
+                match result {
+                    Ok(text) => {
+                        logs.text = Some(text);
+                        logs.error = None;
+                    }
+                    Err(error) => {
+                        logs.error = Some(error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn close_dev_docker_logs(&mut self) {
+        self.dev_docker_logs = None;
+        self.dev_docker_logs_request = self.dev_docker_logs_request.wrapping_add(1);
+    }
+
+    fn begin_dev_docker_operation(&mut self, key: String) -> bool {
+        if self.dev_docker_operation.is_some() {
+            self.toast_info("正在处理其他 Docker 操作", "请等待当前操作完成");
+            return false;
+        }
+        self.dev_docker_operation = Some(key);
+        true
+    }
+
+    pub(crate) fn start_dev_docker_container(&mut self, id: String) {
+        if !self.begin_dev_docker_operation(format!("container-start:{id}")) {
+            return;
+        }
+        let state = self.state.clone();
+        let spawn_id = id.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::start_dev_container(&state, spawn_id).await;
+                (id, result)
+            },
+            |app, (id, result)| {
+                app.dev_docker_operation = None;
+                match result {
+                    Ok(snapshot) => {
+                        app.toast_info("容器绑定", snapshot.message.clone());
+                        app.refresh_dev_docker_state(false);
+                        let _ = id;
+                    }
+                    Err(error) => {
+                        app.refresh_dev_docker_state(false);
+                        app.toast_error("启动容器失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn stop_dev_docker_container(&mut self, id: String) {
+        if !self.begin_dev_docker_operation(format!("container-stop:{id}")) {
+            return;
+        }
+        let state = self.state.clone();
+        let spawn_id = id.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::stop_dev_container(&state, spawn_id).await;
+                (id, result)
+            },
+            |app, (_id, result)| {
+                app.dev_docker_operation = None;
+                match result {
+                    Ok(snapshot) => {
+                        app.toast_info("容器绑定", snapshot.message);
+                        app.refresh_dev_docker_state(false);
+                    }
+                    Err(error) => {
+                        app.refresh_dev_docker_state(false);
+                        app.toast_error("停止容器失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn start_dev_docker_compose(&mut self, id: String) {
+        if !self.begin_dev_docker_operation(format!("compose-start:{id}")) {
+            return;
+        }
+        let state = self.state.clone();
+        let spawn_id = id.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::start_dev_compose(&state, spawn_id, false).await;
+                (id, result)
+            },
+            |app, (id, result)| {
+                app.dev_docker_operation = None;
+                app.apply_compose_start_outcome(id, result);
+            },
+        );
+    }
+
+    fn apply_compose_start_outcome(
+        &mut self,
+        id: String,
+        result: Result<ComposeStartOutcome, String>,
+    ) {
+        match result {
+            Ok(ComposeStartOutcome::Started(snapshot)) => {
+                self.refresh_dev_docker_state(false);
+                self.toast_success("Compose", snapshot.message);
+            }
+            Ok(ComposeStartOutcome::NeedsConfirmation(plan)) => {
+                self.dev_docker_compose_confirm = Some(DevComposeConfirmState {
+                    target: ComposeConfirmTarget::Compose(id),
+                    title: "确认启动 Compose 项目".into(),
+                    plan,
+                });
+            }
+            Err(error) => {
+                self.refresh_dev_docker_state(false);
+                self.toast_error("启动 Compose 失败", error);
+            }
+        }
+    }
+
+    pub(crate) fn stop_dev_docker_compose(&mut self, id: String) {
+        if !self.begin_dev_docker_operation(format!("compose-stop:{id}")) {
+            return;
+        }
+        let state = self.state.clone();
+        let spawn_id = id.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::stop_dev_compose(&state, spawn_id).await;
+                (id, result)
+            },
+            |app, (_id, result)| {
+                app.dev_docker_operation = None;
+                match result {
+                    Ok(snapshot) => {
+                        app.toast_info("Compose", snapshot.message);
+                        app.refresh_dev_docker_state(false);
+                    }
+                    Err(error) => {
+                        app.refresh_dev_docker_state(false);
+                        app.toast_error("停止 Compose 失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn start_dev_docker_nginx_site(&mut self, id: String) {
+        if !self.begin_dev_docker_operation(format!("site-start:{id}")) {
+            return;
+        }
+        let state = self.state.clone();
+        let spawn_id = id.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::start_dev_nginx_site(&state, spawn_id, false).await;
+                (id, result)
+            },
+            |app, (id, result)| {
+                app.dev_docker_operation = None;
+                app.apply_site_start_outcome(id, result);
+            },
+        );
+    }
+
+    fn apply_site_start_outcome(&mut self, id: String, result: Result<SiteStartOutcome, String>) {
+        match result {
+            Ok(SiteStartOutcome::Started(snapshot)) => {
+                self.refresh_dev_docker_state(false);
+                if snapshot.ready {
+                    self.toast_success("Nginx 站点已就绪", snapshot.message);
+                } else if snapshot.active {
+                    self.toast_info("Nginx 站点已启动但未就绪", snapshot.message);
+                } else {
+                    self.toast_error("Nginx 站点未能启动", snapshot.message);
+                }
+            }
+            Ok(SiteStartOutcome::NeedsComposeConfirmation { plan }) => {
+                self.dev_docker_compose_confirm = Some(DevComposeConfirmState {
+                    target: ComposeConfirmTarget::Site(id),
+                    title: "确认启动 Compose 站点".into(),
+                    plan,
+                });
+            }
+            Err(error) => {
+                self.refresh_dev_docker_state(false);
+                self.toast_error("启动 Nginx 站点失败", error);
+            }
+        }
+    }
+
+    pub(crate) fn confirm_dev_docker_compose_start(&mut self) {
+        let Some(confirm) = self.dev_docker_compose_confirm.take() else {
+            return;
+        };
+        match confirm.target.clone() {
+            ComposeConfirmTarget::Compose(id) => {
+                if !self.begin_dev_docker_operation(format!("compose-start:{id}")) {
+                    self.dev_docker_compose_confirm = Some(confirm);
+                    return;
+                }
+                let state = self.state.clone();
+                let spawn_id = id.clone();
+                self.spawn(
+                    async move {
+                        let result =
+                            crate::service::start_dev_compose(&state, spawn_id, true).await;
+                        (id, result)
+                    },
+                    |app, (id, result)| {
+                        app.dev_docker_operation = None;
+                        let _ = id;
+                        match result {
+                            Ok(ComposeStartOutcome::Started(snapshot)) => {
+                                app.refresh_dev_docker_state(false);
+                                app.toast_success("Compose", snapshot.message);
+                            }
+                            Ok(ComposeStartOutcome::NeedsConfirmation(_)) => {
+                                app.refresh_dev_docker_state(false);
+                            }
+                            Err(error) => {
+                                app.refresh_dev_docker_state(false);
+                                app.toast_error("启动 Compose 失败", error);
+                            }
+                        }
+                    },
+                );
+            }
+            ComposeConfirmTarget::Site(id) => {
+                if !self.begin_dev_docker_operation(format!("site-start:{id}")) {
+                    self.dev_docker_compose_confirm = Some(confirm);
+                    return;
+                }
+                let state = self.state.clone();
+                let spawn_id = id.clone();
+                self.spawn(
+                    async move {
+                        let result =
+                            crate::service::start_dev_nginx_site(&state, spawn_id, true).await;
+                        (id, result)
+                    },
+                    |app, (id, result)| {
+                        app.dev_docker_operation = None;
+                        app.apply_site_start_outcome(id, result);
+                    },
+                );
+            }
+        }
+    }
+
+    pub(crate) fn cancel_dev_docker_compose_confirm(&mut self) {
+        self.dev_docker_compose_confirm = None;
+    }
+
+    pub(crate) fn stop_dev_docker_nginx_site(&mut self, id: String) {
+        if !self.begin_dev_docker_operation(format!("site-stop:{id}")) {
+            return;
+        }
+        let state = self.state.clone();
+        let spawn_id = id.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::stop_dev_nginx_site(&state, spawn_id).await;
+                (id, result)
+            },
+            |app, (_id, result)| {
+                app.dev_docker_operation = None;
+                match result {
+                    Ok(snapshot) => {
+                        app.toast_info("Nginx 站点", snapshot.message);
+                        app.refresh_dev_docker_state(false);
+                    }
+                    Err(error) => {
+                        app.refresh_dev_docker_state(false);
+                        app.toast_error("停止 Nginx 站点失败", error);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn check_dev_docker_nginx_site(&mut self, id: String) {
+        if !self.begin_dev_docker_operation(format!("site-check:{id}")) {
+            return;
+        }
+        let state = self.state.clone();
+        let spawn_id = id.clone();
+        self.spawn(
+            async move {
+                let result = crate::service::check_dev_nginx_site(&state, spawn_id).await;
+                (id, result)
+            },
+            |app, (_id, result)| {
+                app.dev_docker_operation = None;
+                match result {
+                    Ok(snapshot) => {
+                        app.refresh_dev_docker_state(false);
+                        if snapshot.ready {
+                            app.toast_success("站点检查通过", snapshot.message);
+                        } else {
+                            app.toast_info("站点检查未通过", snapshot.message);
+                        }
+                    }
+                    Err(error) => {
+                        app.refresh_dev_docker_state(false);
+                        app.toast_error("检查 Nginx 站点失败", error);
+                    }
                 }
             },
         );
@@ -2134,9 +4202,16 @@ impl DesktopApp {
         }
         self.quit_in_progress = true;
         let state = self.state.clone();
-        self.spawn(async move { state.shutdown().await }, |app, ()| {
-            app.quit_now = true;
-        });
+        self.spawn(
+            async move { state.shutdown().await },
+            |app, result| match result {
+                Ok(()) => app.quit_now = true,
+                Err(error) => {
+                    app.quit_in_progress = false;
+                    app.toast_error("暂时无法退出", error);
+                }
+            },
+        );
         if let Some(waker) = &self.waker {
             waker.wake();
         }
@@ -2267,6 +4342,23 @@ impl DesktopApp {
             AppEvent::TraySwitchFailed { message, .. } => {
                 self.show_window_requested = true;
                 self.toast_error("托盘切换失败", message);
+            }
+            AppEvent::DevTaskChanged {
+                project_id,
+                task_id,
+            } => {
+                self.refresh_dev_runs();
+                if self.dev_logs_open.as_ref() == Some(&(project_id, task_id)) {
+                    self.refresh_dev_logs();
+                }
+            }
+            AppEvent::DevLogsChanged => {
+                if self.dev_logs_open.is_some() {
+                    self.refresh_dev_logs();
+                }
+            }
+            AppEvent::DevWorkspaceChanged => {
+                self.refresh_dev_workspaces();
             }
             AppEvent::Tick => {
                 self.refresh_caddy_status();

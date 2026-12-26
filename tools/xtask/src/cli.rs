@@ -21,6 +21,7 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         "download-caddy" => download::download_caddy_cli(&root, &args[1..]),
+        "build-dev-helper" => build_dev_helper(&root),
         "caddy-licenses" => caddy_licenses::collect_caddy_licenses(&root),
         "licenses" => dependency_licenses::generate_dependency_licenses(&root),
         "check-public" => {
@@ -83,6 +84,7 @@ fn print_help() {
          用法：cargo xtask <命令> [参数]\n\n\
          命令：\n\
            download-caddy [版本] [平台]        下载并校验固定版本的 Caddy\n\
+           build-dev-helper                  构建静态 Linux WSL helper 并放入 binaries\n\
            caddy-licenses                     重新生成 Caddy Go 模块许可证声明\n\
            licenses                           重新生成 Cargo 依赖许可证声明\n\
            check-public [--history]           扫描公开内容中的常见密钥和个人路径\n\
@@ -151,5 +153,58 @@ fn generate_health_fixture(root: &Path) -> Result<()> {
         format!("{}\n", util::sha256_hex(&bytes)),
     )?;
     println!("Generated {}", archive.display());
+    Ok(())
+}
+
+fn build_dev_helper(root: &Path) -> Result<()> {
+    let host = ci_metadata::rust_host(root)?;
+    if !host.starts_with("x86_64-unknown-linux-") {
+        bail!("build-dev-helper 需要在 x86_64 Linux 环境运行，当前宿主为 {host}");
+    }
+    let manifest = root.join("tools/dev-helper/Cargo.toml");
+    let mut command = std::process::Command::new("cargo");
+    command
+        .current_dir(root)
+        .arg("build")
+        .arg("--release")
+        .arg("--locked")
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .arg("--target")
+        .arg(&host);
+    let rustflags = std::env::var("RUSTFLAGS").unwrap_or_default();
+    let combined = if rustflags.trim().is_empty() {
+        "-C target-feature=+crt-static".to_string()
+    } else {
+        format!("{rustflags} -C target-feature=+crt-static")
+    };
+    command.env("RUSTFLAGS", combined);
+    let status = command.status().context("无法运行 cargo 构建 dev helper")?;
+    if !status.success() {
+        bail!("dev helper 构建失败");
+    }
+    let target_root = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .map(|path| {
+            if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            }
+        })
+        .unwrap_or_else(|| root.join("target"));
+    let built = target_root
+        .join(&host)
+        .join("release/backswitch-dev-helper");
+    if !built.is_file() {
+        bail!("找不到 helper 构建产物 {}", built.display());
+    }
+    let binaries = root.join("binaries");
+    fs::create_dir_all(&binaries)?;
+    let destination = binaries.join(format!("backswitch-dev-helper-{host}"));
+    fs::copy(&built, &destination)
+        .with_context(|| format!("无法复制 helper 到 {}", destination.display()))?;
+    util::set_executable(&destination)?;
+    println!("Built {}", destination.display());
     Ok(())
 }

@@ -303,6 +303,16 @@ pub async fn install_app_update(
             .create_backup(store.get_config().settings.backup.max_backups)
             .map_err(|error| format!("更新前备份失败，未开始安装: {}", error))?;
     }
+    state.cancel_workspace_runs().await;
+    state
+        .dev_runtime
+        .stop_all()
+        .await
+        .map_err(|error| format!("停止托管的开发任务失败，未开始安装: {}", error))?;
+    state
+        .dev_docker
+        .shutdown_owned()
+        .map_err(|error| format!("停止托管的 Docker / Nginx 资源失败，未开始安装: {}", error))?;
     let was_running = state.caddy_manager.read().await.is_running();
     state
         .caddy_manager

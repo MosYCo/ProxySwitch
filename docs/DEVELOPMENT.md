@@ -48,6 +48,8 @@ cargo run --locked
 
 `cargo xtask download-caddy` 下载固定版本的 Caddy 到 `binaries/`（按目标三元组命名），并核对官方 SHA-512、归档 SHA-256 和二进制 SHA-256；已验证缓存可离线复用。`cargo run --locked` 通过 Cargo 直接运行原生 CPUI 桌面应用；`cargo build --locked` 构建应用。
 
+Windows 版本在构建时内嵌静态 Linux WSL helper（`binaries/backswitch-dev-helper-x86_64-unknown-linux-gnu`）。在 Linux 环境先运行 `cargo xtask build-dev-helper` 生成该文件，再构建 Windows 应用；发布工作流会先构建 helper 并传给 Windows 打包任务。helper 缺失时 Windows 应用仍可构建，但 WSL 任务会回退到直连 `wsl.exe` 模式。
+
 ```sh
 cargo xtask check-public --history
 cargo test --workspace --locked
@@ -60,6 +62,12 @@ cargo xtask licenses
 - `cargo fmt --all --check` 检查应用、界面与工具代码格式。
 - 依赖许可清单覆盖 `Cargo.lock` 中所有平台的依赖（包括构建与测试依赖），各平台生成同一份 `licenses/DEPENDENCIES.txt`；CI 重新生成后检查与提交文件一致。
 - 公开内容检查会读取当前待提交文件与所有可达的 Git 历史对象，报告常见密钥格式、私人证书和个人绝对路径；报告不输出匹配到的密钥值。这是模式检查，不能替代对示例配置、截图和提交历史的人工审查。
+
+## 开发服务测试与 WSL helper
+
+- 开发服务配置保存在独立的 `dev-services.json`；测试使用临时目录与替身后端，不读取或修改用户真实项目、Docker 容器、nvm 或代理配置。
+- Windows 应用内嵌的 Linux helper 由 `cargo xtask build-dev-helper` 生成到 `binaries/backswitch-dev-helper-x86_64-unknown-linux-gnu`。除 daemon 的 resolve/运行/日志协议外，helper 还提供只读命令：`scan-root`（扫描项目候选）、`scan-env`（探测 WSL 开发环境）与 `port-list`（读取 `/proc/net/tcp*` 监听端口），由 Windows 侧通过 `wsl.exe` 调用。
+- `src/dev_scan.rs`、`src/dev_ports.rs`、`src/dev_nginx.rs`、`src/dev_workspace.rs` 以及 `tools/dev-toolchain/src/{scan,ports}.rs` 包含使用隔离临时目录、固定 CLI 输出和测试替身的扫描、端口冲突分析、Nginx 配置解析与工作空间编排测试。
 
 ## Caddy 升级
 

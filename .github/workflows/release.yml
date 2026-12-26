@@ -34,9 +34,27 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: cargo xtask ci metadata
       - run: cargo xtask check-public --history
+  dev-helper:
+    name: Build WSL dev helper
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      BUILD_TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup-build
+        with:
+          target: x86_64-unknown-linux-gnu
+      - run: cargo xtask build-dev-helper
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-helper-linux-x64
+          path: binaries/backswitch-dev-helper-x86_64-unknown-linux-gnu
+          if-no-files-found: error
   build:
     name: Package (${{ matrix.id }})
-    needs: validate
+    needs: [validate, dev-helper]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
@@ -67,6 +85,10 @@ jobs:
         timeout-minutes: 5
         continue-on-error: true
       - run: cargo xtask download-caddy
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dev-helper-linux-x64
+          path: binaries
       - name: Build platform installers
         env:
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}

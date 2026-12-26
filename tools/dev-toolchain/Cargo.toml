@@ -1,0 +1,13 @@
+[package]
+name = "backswitch-dev-toolchain"
+version = "0.4.1"
+edition = "2021"
+rust-version = "1.96"
+license = "MIT"
+description = "Pure Node.js toolchain resolution shared by BackSwitch and its WSL helper"
+publish = false
+
+[dependencies]
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

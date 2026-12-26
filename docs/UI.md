@@ -16,6 +16,8 @@ BackSwitch 使用 CPUI 0.4.3 作为原生桌面界面框架。窗口、输入、
 | `src/ui/settings_view.rs` | 设置 Sheet：常规、日志、健康检查、引擎与代理、数据与备份 |
 | `src/ui/dialogs.rs` | 项目/环境编辑、更新、受保护切换、外部写入确认与共用表单字段 |
 | `src/ui/forms.rs` | 项目、环境、代理、健康检查与图标选择器的表单状态与校验 |
+| `src/ui/dev_services.rs` | 开发服务页签：项目、工作空间、扫描导入、Docker/Nginx、端口与开发环境 |
+| `src/ui/dev_dialogs.rs` / `dev_workspace_dialogs.rs` / `dev_docker_dialogs.rs` / `dev_scan_dialogs.rs` | 开发项目、工作空间、容器/Compose/Nginx、扫描根目录与导入确认弹窗 |
 
 ## CPUI 使用约定
 

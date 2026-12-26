@@ -37,6 +37,12 @@ pub enum AppEvent {
         environment: String,
         message: String,
     },
+    DevTaskChanged {
+        project_id: String,
+        task_id: String,
+    },
+    DevLogsChanged,
+    DevWorkspaceChanged,
     /// Periodic pulse that asks the window to refresh engine and route status.
     Tick,
 }

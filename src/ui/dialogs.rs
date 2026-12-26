@@ -179,7 +179,7 @@ pub(crate) fn draw_health_fields(
     });
 }
 
-fn draw_icon_picker(
+pub(crate) fn draw_icon_picker(
     ui: &mut Ui<'_>,
     label: &str,
     state: &mut IconPickerState,

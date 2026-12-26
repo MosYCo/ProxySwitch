@@ -43,6 +43,21 @@ fn app(endpoint: &Server, mut config: Config) -> (Arc<AppState>, Directory) {
         pending_write: tokio::sync::Mutex::new(None),
         stale_write: tokio::sync::Mutex::new(None),
         switch_history: Arc::new(RwLock::new(switch_history)),
+        dev_services: tokio::sync::Mutex::new(crate::dev::DevStore::open(
+            dir.0.join("dev-services.json"),
+        )),
+        dev_runtime: crate::dev_runtime::DevRuntime::new(
+            events.clone(),
+            crate::dev_runtime::default_backend(),
+        ),
+        dev_docker: crate::dev_docker::DockerRuntime::default_runtime(),
+        dev_scan_backend: std::sync::Arc::new(crate::dev_scan::PlatformScanBackend),
+        dev_scan_state: tokio::sync::Mutex::new(crate::dev_scan::DevScanStore::default()),
+        dev_nginx: tokio::sync::Mutex::new(crate::dev_nginx::NginxRuntimeState::default()),
+        dev_port_backend: std::sync::Arc::new(crate::dev_ports::PlatformPortBackend),
+        dev_workspaces: tokio::sync::Mutex::new(
+            crate::dev_workspace::WorkspaceRuntimeState::default(),
+        ),
         tray_menu: std::sync::Mutex::new(crate::tray::TrayMenuState::default()),
         tray_refresh: tokio::sync::Mutex::new(()),
         events,

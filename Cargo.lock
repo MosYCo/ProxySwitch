@@ -454,6 +454,8 @@ name = "backswitch"
 version = "0.4.1"
 dependencies = [
  "anyhow",
+ "backswitch-dev-protocol",
+ "backswitch-dev-toolchain",
  "base64 0.22.1",
  "blake2",
  "chrono",
@@ -477,6 +479,33 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "winresource",
+]
+
+[[package]]
+name = "backswitch-dev-helper"
+version = "0.4.1"
+dependencies = [
+ "backswitch-dev-protocol",
+ "backswitch-dev-toolchain",
+ "serde_json",
+]
+
+[[package]]
+name = "backswitch-dev-protocol"
+version = "0.4.1"
+dependencies = [
+ "backswitch-dev-toolchain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "backswitch-dev-toolchain"
+version = "0.4.1"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

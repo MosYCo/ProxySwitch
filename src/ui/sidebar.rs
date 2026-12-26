@@ -6,6 +6,7 @@ use cpui::{IconName, Shortcut, Style, Tone, Ui};
 #[derive(Clone, PartialEq, Eq)]
 enum NavTarget {
     Overview,
+    DevServices,
     Logs,
     Project(String),
 }
@@ -14,6 +15,7 @@ impl NavTarget {
     fn from_app(app: &DesktopApp) -> Self {
         match app.view {
             View::Overview => Self::Overview,
+            View::DevServices => Self::DevServices,
             View::Logs => Self::Logs,
             View::Project => Self::Project(app.selected_project.clone().unwrap_or_default()),
         }
@@ -137,6 +139,21 @@ fn draw_navigation(app: &mut DesktopApp, ui: &mut Ui<'_>, open: bool) {
         let item = ui
             .sidebar_item(
                 &mut target,
+                NavTarget::DevServices,
+                if open { "开发服务" } else { "" },
+            )
+            .icon(IconName::Code);
+        let item = if open {
+            item
+        } else {
+            item.tooltip("开发服务").aria_label("开发服务")
+        };
+        drop(item);
+    }
+    {
+        let item = ui
+            .sidebar_item(
+                &mut target,
                 NavTarget::Logs,
                 if open { "运行日志" } else { "" },
             )
@@ -241,6 +258,7 @@ fn draw_navigation(app: &mut DesktopApp, ui: &mut Ui<'_>, open: bool) {
     if target != initial {
         match target {
             NavTarget::Overview => app.view = View::Overview,
+            NavTarget::DevServices => app.view = View::DevServices,
             NavTarget::Logs => {
                 app.view = View::Logs;
                 app.logs_ui.project_filter = None;
@@ -413,6 +431,7 @@ pub fn draw_header(app: &mut DesktopApp, ui: &mut Ui<'_>) {
     let view = app.view;
     let title = match view {
         View::Overview => "项目总览".to_string(),
+        View::DevServices => "开发服务".to_string(),
         View::Logs => "运行日志".to_string(),
         View::Project => app
             .current_project()

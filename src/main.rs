@@ -60,12 +60,7 @@ fn main() -> anyhow::Result<()> {
 
     let result = cpui::run(options, app);
     runtime.block_on(async {
-        let running = exit_state.caddy_manager.read().await.is_running();
-        if running {
-            exit_state.shutdown().await;
-        } else {
-            exit_state.logger.flush();
-        }
+        let _ = exit_state.shutdown().await;
     });
     result.map_err(|error| anyhow::anyhow!("界面运行失败：{error}"))
 }

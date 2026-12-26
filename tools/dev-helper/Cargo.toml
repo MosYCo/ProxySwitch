@@ -1,0 +1,17 @@
+[package]
+name = "backswitch-dev-helper"
+version = "0.4.1"
+edition = "2021"
+rust-version = "1.96"
+license = "MIT"
+description = "WSL development daemon and stdio bridge for BackSwitch"
+publish = false
+
+[[bin]]
+name = "backswitch-dev-helper"
+path = "src/main.rs"
+
+[dependencies]
+backswitch-dev-protocol = { path = "../dev-protocol" }
+backswitch-dev-toolchain = { path = "../dev-toolchain" }
+serde_json = "1"
